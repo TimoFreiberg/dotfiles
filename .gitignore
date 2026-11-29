@@ -4,7 +4,6 @@
 .todo/.lock
 node_modules/
 .lavish/
-nix/flake.lock
 nix/releases.lock.json
 __pycache__/
 *.pyc

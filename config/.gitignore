@@ -2,23 +2,17 @@
 !.gitignore
 
 !nvim
-!bat
 !fish
 fish/fish*history
 fish/fishd*
 fish/fish_variables
 !tig
 !rex
-!starship.toml
 !starship-git.toml
 !karabiner
 karabiner/automatic_backups
-!ghostty
 !zed
 !pi
-!tmux
-!jj
-!atuin/config.toml
 !polytoken
 !herdr-app
 herdr-app/*

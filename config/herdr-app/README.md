@@ -1,45 +1,30 @@
 # Polytoken in Herdr
 
-Polytoken 0.9.9 and later report status to `herdr-core` directly via experimental OSC 7501; the wrapper does not emit status sequences. `herdr-polytoken` retains the callback needed to label the terminal for its explicit restore command and enables Herdr compatibility mode. Outside a `herdr-core` terminal, it runs Polytoken without changing its environment. It does not install hooks, change permissions, or manage session history. `hpt` remains a compatibility command for callbacks from sessions started under the old name.
+Polytoken 0.9.9 and later report status to `herdr-core` directly via experimental OSC 7501, so `polytoken-wrap` (`bin/polytoken-wrap`, run via Node) does not emit status sequences. Inside Herdr (`HC_TERMINAL_ID`), `polytoken-wrap` enables Herdr compatibility mode (`HERDR_ENV=1`) and installs a status callback to record the session ID in terminal labels for explicit restore. When `OSC7577_TOKEN` is set (such as in Rex), the callback also emits signed OSC 7577 resume records. Outside both environments, `polytoken-wrap` runs `polytoken` unchanged. It does not install hooks, change permissions, or manage session history. `herdr-polytoken` and `hpt` remain forwarding shims in `bin/` for older configs and running sessions.
 
-Fish's `pt` abbreviation expands to `herdr-polytoken`. Start a new shell or run `abbr --add --global pt herdr-polytoken` in an existing Fish shell.
+Fish's `pt` abbreviation expands to `polytoken-wrap`.
 
-`programs.json` adds Polytoken to Herdr's agent menu as `herdr-polytoken new`. In the default layout, open the menu with the + beside the top tab bar, or in the workspace tree layout (below) with the + on a workspace. Then select Polytoken. This adds Polytoken independently of Herdr's configured fallback shell. The full-color icon comes from [sjennings/polytoken-herdr-core](https://github.com/sjennings/polytoken-herdr-core/blob/0704710dc89c4b4dffd486a5dc644f3ec421c7ce/assets/polytoken.webp). A chezmoi template includes it as a regular file in Herdr's home because external icon symlinks are not supported.
+`programs.json` adds Polytoken to Herdr's agent menu as `polytoken-wrap new`. In the default layout, open the menu with the + beside the top tab bar, or in the workspace tree layout (below) with the + on a workspace, then select Polytoken. This works independently of Herdr's configured fallback shell. Home Manager deploys the full-color icon from [sjennings/polytoken-herdr-core](https://github.com/sjennings/polytoken-herdr-core/blob/0704710dc89c4b4dffd486a5dc644f3ec421c7ce/assets/polytoken.webp).
 
-The `keys.json` terminal binding sends ESC CR for Shift-Enter, which Polytoken accepts as a newline. It applies to terminal panes; plain Enter remains unchanged, and Cmd-Shift-Enter still zooms the pane. Remove the `shift-enter` entry to remove the workaround. The key file also contains macOS Cmd shortcuts, so chezmoi deploys it only on macOS and leaves Linux shortcuts unchanged.
+The `keys.json` terminal binding sends ESC CR for Shift-Enter, which Polytoken accepts as a newline. It applies to terminal panes, plain Enter remains unchanged, and Cmd-Shift-Enter still zooms the pane. Remove the `shift-enter` entry to remove the workaround. The key file also contains macOS Cmd shortcuts, so Home Manager deploys it only on macOS and leaves Linux shortcuts unchanged.
 
-The real scripts and configuration live in this repository. The entries under `home/` deploy them with chezmoi. Apply only these targets when installing:
+Home Manager deploys the wrapper scripts (as out-of-store links in `~/.local/bin`) and the Herdr configuration (from the Nix store) via `nix/home/dev.nix` and `nix/home/agents.nix`. See the root README for setup and switching, and back up existing unmanaged files before the first switch. Herdr reloads configuration live and writes `programs.error` or `keys.error` if it cannot load a file. The menu launcher needs `polytoken-wrap`, `node`, and `polytoken` on `PATH`.
 
-```sh
-chmod +x "$HOME/dotfiles/bin/herdr-polytoken" "$HOME/dotfiles/bin/hpt"
-mkdir -p "$HOME/.config/herdr-app/polytoken-icons"
-chezmoi apply "$HOME/.local/bin/herdr-polytoken" "$HOME/.local/bin/hpt" \
-  "$HOME/.config/herdr-app/programs.json" "$HOME/.config/herdr-app/keys.json" \
-  "$HOME/.config/herdr-app/polytoken-icons/polytoken.webp"
-```
-
-Back up existing unmanaged files before replacing them; do not force a whole-home apply. Herdr reloads configuration live and writes `programs.error` or `keys.error` if it cannot load a file. The menu launcher needs `herdr-polytoken` and `polytoken` on its PATH.
-
-Check the wrapper without launching a real model:
+Check the wrapper and forwarding shims without launching a real model:
 
 ```sh
+node --check bin/polytoken-wrap
 bash -n bin/herdr-polytoken bin/hpt
 shellcheck bin/herdr-polytoken bin/hpt
 ```
 
-Status reporting is advisory; it doesn't prove that a task succeeded. Polytoken's [terminal status documentation](https://docs.polytoken.dev/using-polytoken/tui-orchestrators/#program-status-in-the-terminal) describes its working, blocked, done, error, and idle reports. Native status reporting also works without this wrapper. Terminals started by subagents aren't configured by the wrapper.
+Status reporting is advisory and doesn't prove that a task succeeded. Polytoken's [terminal status documentation](https://docs.polytoken.dev/using-polytoken/tui-orchestrators/#program-status-in-the-terminal) describes its working, blocked, done, error, and idle reports. Native status reporting also works without this wrapper. Terminals started by subagents aren't configured by the wrapper.
 
-Herdr Core does not automatically resume Polytoken after a core restart. To restore a session in the same Herdr terminal, explicitly run `herdr-polytoken restore` with no additional arguments. For each `working`, `idle`, or `blocked` status update with a valid session ID, the wrapper makes a best-effort write of the session ID and any explicit `--sessions-dir` to terminal labels. If a write fails, a later status update tries again for the same session. If every label write for a new session fails, or you start Polytoken without `herdr-polytoken`, the terminal may still have labels for an earlier session. Stopping or detaching doesn't clear the labels. Restore requires `hc` and `jq` on `PATH` and uses the same data-root environment as the original session, including any `POLYTOKEN_DATA_PATH` or XDG overrides; it doesn't save those settings. If the label or session is unavailable, use `polytoken continue` instead.
+Herdr Core does not automatically resume Polytoken after a core restart. To restore a session in the same Herdr terminal, explicitly run `polytoken-wrap restore` (or `herdr-polytoken restore`) with no extra arguments. For each `working`, `idle`, or `blocked` status update with a valid session ID, the wrapper makes a best-effort `hc label` write of the session ID and any explicit `--sessions-dir`. If a write fails, a later status update tries again for the same session. If every label write for a new session fails, or you start Polytoken without the wrapper, the terminal may still have labels from an earlier session because stopping or detaching doesn't clear them. Restore requires `hc` on `PATH` and uses the current environment's data root (including any `POLYTOKEN_DATA_PATH` or XDG overrides, which aren't saved in labels). If the label or session is unavailable, use `polytoken continue` instead.
 
 ## Default shell
 
-The herdr-core configuration sets Fish as the shell for new terminals and keep recovery. Install Fish and ensure it is on `PATH` when applying the template; chezmoi records its absolute path. Check for and back up any existing config before applying this target:
-
-```sh
-chezmoi apply "$HOME/.config/herdr-core/config.toml"
-```
-
-Restart herdr-core separately when convenient; applying the file does not restart it.
+Home Manager configures Nix Fish as the shell for new terminals and keep recovery. Restart `herdr-core` separately when convenient, since switching Home Manager does not restart it.
 
 ## Workspace tree layout
 
@@ -49,23 +34,7 @@ In this layout, Ctrl-Tab and Ctrl-Shift-Tab cycle forward and backward through s
 
 Each session row shows its title and the first agent icon in pane order, when available. A count appears after the title when the tab has multiple panes. The representative terminal's working directory appears only when it differs from the first live terminal folder in the workspace (or the stored folder if none is available). Local paths under the current home use `~`; remote paths stay full. The mod prefers an agent terminal when it picks or replaces the representative, and sticks with it across focus and split changes until it closes. A tab you named explicitly shows its name instead. The mod keeps fold state, these terminal choices, and the open panel for each space in its local storage. The active tab still uses Herdr's ordinary pane controls and terminal menus.
 
-Install only the personal layout and mods, after checking for existing files of the same names:
-
-```sh
-mkdir -p "$HOME/.config/herdr-app/layouts" \
-  "$HOME/.config/herdr-app/mods/workspace-tree" "$HOME/.config/herdr-app/mods/workspace-new"
-chezmoi apply "$HOME/.config/herdr-app/layouts/workspace-tree.json" \
-  "$HOME/.config/herdr-app/layouts/workspace-tree.svg" \
-  "$HOME/.config/herdr-app/mods/workspace-tree/main.js" \
-  "$HOME/.config/herdr-app/mods/workspace-tree/mod.json" \
-  "$HOME/.config/herdr-app/mods/workspace-new/main.js" \
-  "$HOME/.config/herdr-app/mods/workspace-new/mod.json"
-herdr-app check "$HOME/.config/herdr-app/mods/workspace-tree"
-herdr-app check "$HOME/.config/herdr-app/mods/workspace-new"
-herdr-app do layout.switch '{"name":"workspace-tree"}'
-```
-
-The chezmoi templates deploy regular files because Herdr cannot load external mod assets. Switch back with `herdr-app do layout.switch '{"name":"main"}'`. Run the behavior tests with `node config/herdr-app/tests/workspace-ui.cjs`. They use stubbed Herdr APIs, so they don't replace trying the layout in the app.
+Home Manager deploys the `workspace-tree` and `workspace-new` mods, but not a `workspace-tree` layout file. Supply that layout separately if you use it. Check the mods with `herdr-app check "$HOME/.config/herdr-app/mods/workspace-tree"` and `herdr-app check "$HOME/.config/herdr-app/mods/workspace-new"`. Switch back with `herdr-app do layout.switch '{"name":"main"}'`. Run the behavior tests with `node config/herdr-app/tests/workspace-ui.cjs`. They use stubbed Herdr APIs, so they don't replace trying the layout in the app.
 
 This layout doesn't pick up new Herdr features by itself. After a Herdr update, compare its shipped layouts' workspace and tab controls with this one, and add any newly supported feature that has no place here to the bottom tools.
 
@@ -122,22 +91,7 @@ Word deletion uses Herdr's native binding: Option-Backspace on macOS or Ctrl-Bac
 
 ### Install and test
 
-Install these targets after checking for existing files of the same names. The key bindings require the macOS key file.
-
-```sh
-chmod +x "$HOME/dotfiles/bin/herdr-artifact"
-mkdir -p "$HOME/.config/herdr-app/mods/task-agents"
-chezmoi apply "$HOME/.config/herdr-app/keys.json" \
-  "$HOME/.config/herdr-app/layouts/workspace-tasks.json" \
-  "$HOME/.config/herdr-app/mods/task-tree/main.js" "$HOME/.config/herdr-app/mods/task-tree/mod.json" \
-  "$HOME/.config/herdr-app/mods/task-tree/artifact-logic.js" "$HOME/.config/herdr-app/mods/task-tree/agent-logic.js" \
-  "$HOME/.config/herdr-app/mods/task-artifacts/main.js" "$HOME/.config/herdr-app/mods/task-artifacts/mod.json" "$HOME/.config/herdr-app/mods/task-artifacts/artifact-logic.js" \
-  "$HOME/.config/herdr-app/mods/task-agents/main.js" "$HOME/.config/herdr-app/mods/task-agents/mod.json" "$HOME/.config/herdr-app/mods/task-agents/agent-logic.js" \
-  "$HOME/.config/herdr-app/mods/task-tabs/main.js" "$HOME/.config/herdr-app/mods/task-tabs/mod.json" "$HOME/.config/herdr-app/mods/task-tabs/agent-logic.js" \
-  "$HOME/.local/bin/herdr-artifact"
-```
-
-Switch with `herdr-app do layout.switch '{"name":"workspace-tasks"}'`; return to `workspace-tree` or `main` by changing the name. To uninstall, switch away first, remove the targets above and their chezmoi source entries, and remove the `layout:workspace-tasks` key section if no longer needed. Registered pages are not deleted.
+Home Manager deploys the `workspace-tasks` layout, its mods, and `herdr-artifact`, and deploys `keys.json` on macOS for the shortcuts above. Switch with `herdr-app do layout.switch '{"name":"workspace-tasks"}'`, or pass another installed layout name to switch back. To remove the layout, switch away first, drop its entries from `nix/home/agents.nix`, and switch Home Manager again. Registered pages are not deleted.
 
 Run each behavior test file separately; `node` runs only the first file it's given:
 
@@ -153,16 +107,7 @@ With Herdr installed, `tasks.cjs`, `task-groups.cjs`, `project-picker.cjs`, and 
 
 Inside herdr, lavish-kit lists pages under the task's Artifacts and delivers feedback to the agent session that opened the page, so agents don't poll those pages. A worker started outside herdr only watches, and the agent polls. Reopening a page outside herdr keeps a worker that's already delivering, so agents follow the feedback line lavish-kit prints rather than assuming. The project's README and `lavish-kit --help` cover requirements, commands, recovery, and tests.
 
-mise installs lavish-kit from its GitHub `main` branch (`config/mise/config.toml`, next to `lavish-axi`). lavish-kit needs Node.js 22 or newer and npm, which mise also provides. `mise install` fetches `main` once; run `mise install -f http:lavish-kit` to pick up newer pushes (`mise up` doesn't). To try unpushed changes, run `bin/lavish-kit` from a checkout directly.
-
-```sh
-mise install http:lavish-kit
-chezmoi diff "$HOME/.config/lavish-kit/config.json"
-chezmoi apply "$HOME/.config/lavish-kit/config.json" \
-  "$HOME/.config/polytoken/hooks.json" "$HOME/.config/fish/functions"
-```
-
-Earlier setups linked `~/.local/bin/lavish-kit` to a checkout. chezmoi no longer manages that link and won't remove it; delete it with `rm "$HOME/.local/bin/lavish-kit"`.
+Home Manager deploys `lavish-kit/config.json`, Polytoken hooks, and Fish functions through `nix/home/agents.nix` and `nix/home/shell.nix`. Install lavish-kit separately and see its README for requirements and updates.
 
 The managed `lavish-kit/config.json` sets `createPr` to `["fish", "-c", "jprc $argv", "--"]`. lavish-kit appends `-r REV --body-file FILE`, so the fish `jprc` function (`config/fish/functions/jprc.fish`) must keep its `--body-file` option. A PR page's Create PR button saves the draft, then runs that command in a new herdr tab in the recorded repository. Generated pages default to `${XDG_DATA_HOME:-$HOME/.local/share}/lavish-kit/pages/`.
 

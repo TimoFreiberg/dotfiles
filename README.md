@@ -1,75 +1,97 @@
-# Linux/MacOS Installation
+# Linux and macOS installation
 
-## Existing machines
+This repository exports a shared Home Manager module (`dotfiles.homeManagerModules.default`)
+and custom CLI packages for macOS (`aarch64-darwin`) and Linux (`aarch64-linux`,
+`x86_64-linux`). Machine-specific settings (system, username, home directory,
+Jujutsu identity, and local flake locks) live in an untracked flake at
+`~/.config/nix/local` outside this public repository.
 
-Do not run `bootstrap.fish` on a migrated home. It now refuses a real
-`~/.config`, but it still performs the old symlink setup on an unmigrated home.
-
-The migration is manual and never runs from shell startup:
-
-```sh
-bin/dotfiles-migrate preflight --dry-run
-bin/dotfiles-migrate prepare --writers-stopped --colima-stopped
-bin/dotfiles-migrate cutover --writers-stopped --colima-stopped --confirm-cutover
-bin/dotfiles-migrate compare
-```
-
-`prepare` stores a mode/link-target/content snapshot and verified sparse-aware
-backup outside this checkout. Unix-domain socket entries are excluded from
-copies, snapshots, and comparisons; the originals are left untouched. Writers
-must still be stopped, and FIFOs/devices remain unsupported.
-`cutover` takes a fresh snapshot immediately
-before swapping `.config`; it refuses any legacy source, `.pi`, `.claude`, home
-file, or secrets-interface change since `prepare`. Stop Polytoken, Pi, chezmoi,
-and Colima before `prepare` and `cutover`; the helper refuses active writers and
-never kills them. Relative links that remain inside `.config` are rewritten for
-the new depth, public checkout links become canonical absolute links, and
-private or unknown checkout links are refused. The helper does not run chezmoi
-or claim that chezmoi has applied configuration.
-
-`compare` is the pre-chezmoi gate: it checks that the migrated real `.config`
-copy and translated links match the cutover snapshot. Add `--show-diff` to print
-bounded unified diffs for changed text files; this may reveal private values. It
-does not validate chezmoi's later public links or materialized files.
-
-Keep private state until `compare` passes and an owner approves cleanup. An
-interrupted cutover is recorded before the swap and refuses rerun; after
-stopping writers, use `bin/dotfiles-migrate rollback --writers-stopped
---confirm-rollback` to move the new real `.config` into private recovery and
-restore only recorded old links. If the interruption happened before the swap,
-rollback verifies that the complete legacy snapshot is unchanged and returns the
-manifest to `prepared` for retry. Rollback never deletes new state. Use `--state
-PATH` only for a new, dedicated user-owned 0700 directory outside the
-repository. The helper prints categories and counts only, never file contents.
-
-For a new or intentionally legacy home, run `bootstrap.fish` from this
-checkout. It is not a migration tool and never applies chezmoi. It preserves
-legacy `~/.config` and shared agent paths; Claude Code-specific setup is retired.
-
-After `cutover` and a passing `compare`, initialize and apply the additive
-chezmoi source from the migrated home:
+Install Nix with flakes enabled, then clone this repository, replacing
+`REPOSITORY_URL` with its clone URL:
 
 ```sh
-chezmoi init --source "$HOME/dotfiles"
-chezmoi apply --source "$HOME/dotfiles"
+git clone REPOSITORY_URL "$HOME/dotfiles"
+mkdir -p "$HOME/.config/nix/local"
 ```
 
-Do not use `--force`; review only safe public targets before applying, and do
-not publish private `chezmoi diff` output. The helper comparison above is the
-copy/link-equivalence check before apply, not a check of chezmoi's intentional
-post-apply differences: ordinary public files may remain symlinks while
-`private_` or templated files are materialized. Keep the verified private backup
-and manifest through a normal usage cycle. After owner approval, clean up any
-pending ignored Claude runtime state from the checkout separately; do not
-remove a live `~/.claude` link here—the helper handles that during cutover.
-Fish now prefers `$HOME/.local/share/fish/machine.fish`, falling back to the
-legacy work override only when the new file is absent. The helper does not
-relocate that override: after backup, move it to the new local path on machines
-that have one, keep it private, and verify a fresh fish session before removing
-its old copy. Do not overwrite an existing `machine.fish` without merging it
-locally.
+Create `~/.config/nix/local/flake.nix` from the template below. Nix flake
+`inputs` do not expand `~` or `$HOME`, so fill in literal absolute paths for
+`dotfiles.url` and `home.homeDirectory` alongside the machine's system,
+username, and required Jujutsu author name and email:
 
-## MacOS notes
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    home-manager.url = "github:nix-community/home-manager";
+    home-manager.inputs.nixpkgs.follows = "nixpkgs";
+    dotfiles.url = "path:/absolute/home/path/dotfiles";
+    dotfiles.inputs.nixpkgs.follows = "nixpkgs";
+    dotfiles.inputs.home-manager.follows = "home-manager";
+  };
+
+  outputs = { nixpkgs, home-manager, dotfiles, ... }:
+    let
+      system = "<system>";
+      pkgs = nixpkgs.legacyPackages.${system};
+    in {
+      homeConfigurations.default = home-manager.lib.homeManagerConfiguration {
+        inherit pkgs;
+        modules = [
+          dotfiles.homeManagerModules.default
+          {
+            home.username = "<username>";
+            home.homeDirectory = "/absolute/home/path";
+            home.stateVersion = "25.05";
+            dotfiles.user.name = "<author name>";
+            dotfiles.user.email = "<author email>";
+          }
+        ];
+      };
+    };
+}
+```
+
+Before running the first switch, check for existing unmanaged files that Home
+Manager will refuse to overwrite and back up anything you want to keep. On a
+Mac where Karabiner-Elements has already created a real `~/.config/karabiner`
+directory, move or back it up first (`nix/home/gui.nix` links
+`~/.config/karabiner` directly to `config/karabiner` in the checkout and aborts
+activation if a real directory is in the way).
+
+Run the initial switch:
+
+```sh
+nix run nixpkgs#home-manager -- switch --flake "path:$HOME/.config/nix/local#default"
+```
+
+Keep `dotfiles.url` as a `path:` input rather than `git+file:`. A `git+file:`
+input omits gitignored files, so Nix would miss `nix/releases.lock.json`
+written by `nix/update-releases`. Because a `path:` input hashes the full
+directory tree including `.jj/` (which can change even during read-only `jj`
+commands that snapshot the working copy), Nix fails with a NAR hash mismatch
+against `~/.config/nix/local/flake.lock` when `.jj/` has changed since the last
+lock. Refresh the `dotfiles` input right before a manual switch, or run
+`$HOME/dotfiles/bin/update` to pull, refresh pins, and switch in one step:
+
+```sh
+nix flake update dotfiles --flake "path:$HOME/.config/nix/local"
+home-manager switch --flake "path:$HOME/.config/nix/local#default"
+```
+
+### Optional: macOS login shell
+
+After the switch, if you want Nix fish as your login shell, add it to
+`/etc/shells` if it is not already listed, then change your login shell:
+
+```sh
+grep -Fxq "$HOME/.nix-profile/bin/fish" /etc/shells || \
+  echo "$HOME/.nix-profile/bin/fish" | sudo tee -a /etc/shells
+chsh -s "$HOME/.nix-profile/bin/fish"
+```
+
+## macOS notes
+
 - [Vorssaint](https://github.com/vorssaint/vorssaint-utils) (installed via the `.dmg` package from releases)
 
 # Windows notes

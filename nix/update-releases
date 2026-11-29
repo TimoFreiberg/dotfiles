@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # Refresh pinned GitHub release versions and SHA-256 checksums for pre-built
-# tools consumed by nix/flake.nix. Writes to nix/releases.lock.json by default
-# (gitignored, like nix/flake.lock) so bin/update does not dirty the repo.
+# tools consumed by the root flake. Writes to nix/releases.lock.json by default
+# (gitignored) so bin/update does not dirty the repo.
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 out_file="${1:-$script_dir/releases.lock.json}"

@@ -7,6 +7,6 @@ Execute with routine review
 - [ ] Select the correct space and tab; offer workspace creation and a per-space terminal/agent picker, including machine and offline handling.
 - [ ] Use the standard active-tab content and pane controls; hide the horizontal tabs and separate agent list, and make the sidebar resizable.
 - [ ] Keep Files and Changes discoverable in bottom tools, using the shipped panels; retain settings, palette and practical rename/close controls.
-- [ ] Deploy personal files as real files via targeted portable chezmoi entries, with a layout preview; leave shipped files unchanged.
+- [ ] Deploy the personal mods via portable Home Manager entries in `nix/home/agents.nix` while leaving shipped Herdr files unchanged.
 - [ ] Run mod checks after each change and a final check; activate the layout, inspect status and a screenshot, and exercise safe controls where feasible without creating or closing user terminals.
 - [ ] Review the diff, commit only touched files, leave an empty working change and update the main bookmark without pushing.
