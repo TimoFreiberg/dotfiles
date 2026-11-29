@@ -1,6 +1,6 @@
 function fish_prompt
-	and set retc green; or set retc red
-    tty|grep -q tty; and set tty tty; or set tty pts
+    and set retc green; or set retc red
+    tty | grep -q tty; and set tty tty; or set tty pts
 
     function _git_branch_name
         echo (git symbolic-ref HEAD 2>/dev/null | sed -e 's|^refs/heads/||')
@@ -11,7 +11,7 @@ function fish_prompt
     if [ (_git_branch_name) ]
         set -l git_branch (set_color -o blue)(_git_branch_name)
         if [ (_is_git_dirty) ]
-            for i in (git branch -qv --no-color| grep \*|cut -d' ' -f4-|cut -d] -f1|tr , \n)\
+            for i in (git branch -qv --no-color| grep \*|cut -d' ' -f4-|cut -d] -f1|tr , \n) \
                 (git status --porcelain | cut -c 1-2 | uniq)
                 switch $i
                     case "*[ahead *"
@@ -42,7 +42,7 @@ function fish_prompt
     # if [ $tty = tty ]
     #     echo -n .-
     # else
-        echo -n '┬─'
+    echo -n '┬─'
     # end
 
     set_color -o green
@@ -72,7 +72,7 @@ function fish_prompt
     # if [ $tty = tty ]
     #     echo -n '-'
     # else
-        echo -n '─'
+    echo -n '─'
     # end
 
     set_color -o green
@@ -87,7 +87,7 @@ function fish_prompt
     # if [ $tty = tty ]
     #     echo -n '-'
     # else
-        echo -n '─'
+    echo -n '─'
     # end
 
     set_color -o green
@@ -97,16 +97,16 @@ function fish_prompt
     echo -n (date +%T)
     set_color -o green
     echo -n ')'
-    
+
     if type -q acpi
-		if [ (acpi -a 2> /dev/null | string match -r off) ]
-			echo -n '─('
-			set_color -o red
-			echo -n (acpi -b|cut -d' ' -f 4-)
-			set_color -o green
-			echo -n ')'
-		end
-	end
+        if [ (acpi -a 2> /dev/null | string match -r off) ]
+            echo -n '─('
+            set_color -o red
+            echo -n (acpi -b|cut -d' ' -f 4-)
+            set_color -o green
+            echo -n ')'
+        end
+    end
     echo
 
     set_color normal
@@ -115,7 +115,7 @@ function fish_prompt
         # if [ $tty = tty ]
         #     echo -n '; '
         # else
-            echo -n '│ '
+        echo -n '│ '
         # end
         set_color brown
         echo $job
@@ -126,7 +126,7 @@ function fish_prompt
     # if [ $tty = tty ]
     #     echo -n "'->"
     # else
-        echo -n '╰─>'
+    echo -n '╰─>'
     # end
     set_color -o red
     echo -n '$ '

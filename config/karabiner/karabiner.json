@@ -38,7 +38,7 @@
             "manipulators": [
               {
                 "from": {
-                  "key_code": "r",
+                  "key_code": "t",
                   "modifiers": {
                     "mandatory": ["fn"],
                     "optional": ["any"]

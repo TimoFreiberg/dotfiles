@@ -1,7 +1,6 @@
 /*
 !.gitignore
 
-!vim
 !nvim
 !bat
 !fish
@@ -9,14 +8,11 @@ fish/fish*history
 fish/fishd*
 fish/fish_variables
 !tig
+!rex
 !starship.toml
 !starship-git.toml
-!gtk-3.0
-!Code\ -\ OSS
-!Code/User
 !karabiner
 karabiner/automatic_backups
-!nushell
 !ghostty
 !zed
 !pi
@@ -24,15 +20,12 @@ karabiner/automatic_backups
 !jj
 !atuin/config.toml
 !polytoken
-!zellij
 !herdr-app
 herdr-app/*
 !herdr-app/README.md
 !herdr-app/UI-PLAN.md
 !herdr-app/layouts
 herdr-app/layouts/*
-!herdr-app/layouts/workspace-tree.json
-!herdr-app/layouts/workspace-tree.svg
 !herdr-app/layouts/workspace-tasks.json
 !herdr-app/mods
 herdr-app/mods/*
@@ -45,7 +38,6 @@ herdr-app/mods/workspace-new/*
 !herdr-app/mods/workspace-new/main.js
 !herdr-app/mods/workspace-new/mod.json
 !herdr-app/mods/task-tree
-!herdr-app/mods/task-doc
 !herdr-app/mods/task-artifacts
 !herdr-app/mods/task-agents
 !herdr-app/mods/task-tabs
@@ -55,10 +47,6 @@ herdr-app/mods/task-tree/*
 !herdr-app/mods/task-tree/artifact-logic.js
 !herdr-app/mods/task-tree/agent-logic.js
 !herdr-app/mods/task-tree/doc-logic.js
-herdr-app/mods/task-doc/*
-!herdr-app/mods/task-doc/main.js
-!herdr-app/mods/task-doc/mod.json
-!herdr-app/mods/task-doc/doc-logic.js
 herdr-app/mods/task-artifacts/*
 !herdr-app/mods/task-artifacts/main.js
 !herdr-app/mods/task-artifacts/mod.json

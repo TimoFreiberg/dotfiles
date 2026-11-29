@@ -1,6 +1,6 @@
 function jprc --description "Create a GitHub PR from a jj revision"
     # Parse arguments
-    argparse 'r/revision=' 'b/base=' 'body-file=' 'h/help' -- $argv
+    argparse 'r/revision=' 'b/base=' 'body-file=' h/help -- $argv
     or return 1
 
     if set -q _flag_help
@@ -108,7 +108,7 @@ function jprc --description "Create a GitHub PR from a jj revision"
             set -l clean_bookmark $bookmarks[1]
             echo "Revision $rev already has bookmark: $clean_bookmark"
             read -p 'echo "Use this bookmark? [Y/n] "' -l use_existing
-            if test -z "$use_existing"; or string match -qi 'y' -- $use_existing
+            if test -z "$use_existing"; or string match -qi y -- $use_existing
                 set -l branch_name $clean_bookmark
                 echo "Pushing $branch_name..."
                 jj git push --bookmark $branch_name
@@ -145,7 +145,7 @@ $diff_context"
     # --- Confirm/edit branch name ---
     read -c "$suggested" -p 'echo "Branch name: "' -l branch_name
     if test -z "$branch_name"
-        echo "Aborted" >&2
+        echo Aborted >&2
         return 1
     end
 

@@ -1,3 +1,3 @@
 function nf
-echo $NOTE_FILE
+    echo $NOTE_FILE
 end

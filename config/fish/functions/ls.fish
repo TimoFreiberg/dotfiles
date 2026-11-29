@@ -1,3 +1,4 @@
 function ls
-	command ls --color $argv;
+    command ls --color $argv
+
 end

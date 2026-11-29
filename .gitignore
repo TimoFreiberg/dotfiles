@@ -4,6 +4,8 @@
 .todo/.lock
 node_modules/
 .lavish/
-config/fish/secrets.fish
 nix/flake.lock
 nix/releases.lock.json
+__pycache__/
+*.pyc
+.DS_Store

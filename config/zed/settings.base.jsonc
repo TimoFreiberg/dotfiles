@@ -9,7 +9,7 @@
 {
   "terminal": {
     "shell": {
-      "program": "/opt/homebrew/bin/fish",
+      "program": "fish",
     },
   },
   "which_key": {
