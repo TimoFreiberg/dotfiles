@@ -1,0 +1,73 @@
+{ config, lib, pkgs, ... }:
+let
+  cfg = config.dotfiles;
+  nvimFiles = [ "init.vim" "plug.vim" "leader.lua" "git.lua" "appearance.vim" "autoload/plug.vim" ];
+  scripts = [ "polytoken-wrap" "wrap-details" "herdr-artifact" "hpt" "herdr-polytoken" ];
+in {
+  programs.jujutsu = {
+    enable = true;
+    settings = {
+      user = { name = cfg.user.name; email = cfg.user.email; };
+      templates.draft_commit_description = ''
+        concat(
+          builtin_draft_commit_description,
+          "\nJJ: ignore-rest\n",
+          diff.git(),
+        )
+      '';
+      revset-aliases = {
+        "closest_merge(to)" = "heads(::to & merges())";
+        branch_leaves = "((roots(trunk()..@)::) ~ ::@) ~ empty()";
+      };
+      aliases = {
+        stack = [ "rebase" "--after" "trunk()" "--before" "closest_merge(@)" "--revisions" ];
+        stage = [ "stack" "closest_merge(@)+:: ~ empty()" ];
+        restack = [ "rebase" "--onto" "trunk()" "--source" "roots(trunk()..) & mutable()" "--simplify-parents" ];
+        slip = [ "rebase" "--before" "closest_merge(@)" "--after" ];
+      };
+      ui = { default-command = "log"; conflict-marker-style = "git"; };
+    };
+  };
+  programs.tmux = {
+    enable = true; historyLimit = 10000; terminal = "tmux-256color";
+    baseIndex = 1; mouse = true; keyMode = "vi"; escapeTime = 0; focusEvents = true; clock24 = true;
+    extraConfig = ''
+      set -g status-keys emacs
+      set -g set-clipboard on
+      set -g renumber-windows on
+      bind-key h select-pane -L
+      bind-key j select-pane -D
+      bind-key k select-pane -U
+      bind-key l select-pane -R
+      bind -r H resize-pane -L 5
+      bind -r J resize-pane -D 5
+      bind -r K resize-pane -U 5
+      bind -r L resize-pane -R 5
+      bind | split-window -h -c "#{pane_current_path}"
+      bind - split-window -v -c "#{pane_current_path}"
+      bind c new-window -c "#{pane_current_path}"
+      bind r source-file ~/.config/tmux/tmux.conf \; display "Config reloaded"
+      bind-key -T copy-mode-vi y send-keys -X copy-selection
+      set -g display-time 2000
+      set -g extended-keys always
+    '';
+  };
+  # Generate ~/.config/ghostty/config without installing Ghostty from nixpkgs.
+  programs.ghostty = {
+    enable = true; package = null; systemd.enable = false;
+    settings = {
+      font-family = "Comic Code"; font-size = 18; font-feature = [ "-calt" "-liga" "-dlig" ];
+      theme = "Dracula"; command = lib.getExe config.programs.fish.package;
+      shell-integration-features = "ssh-terminfo,ssh-env";
+    } // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin { macos-option-as-alt = true; };
+  };
+  xdg.configFile = {
+    "tig/config".source = ../../config/tig/config;
+  } // lib.genAttrs (map (name: "nvim/${name}") nvimFiles) (name: {
+    source = ../../config + "/${name}";
+  });
+  # Link wrapper scripts directly to the checkout so edits in bin/ apply without switching.
+  home.file = lib.genAttrs (map (name: ".local/bin/${name}") scripts) (name: {
+    source = config.lib.file.mkOutOfStoreSymlink "${cfg.repoDir}/bin/${baseNameOf name}";
+  });
+}
