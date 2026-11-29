@@ -1,7 +1,8 @@
 #!/usr/bin/env fish
 
-# Update Nix-managed tools and user-level development tools. Native OS updates
-# are kept separate so this can run unattended on Linux without sudo.
+# Update Homebrew (on macOS), the Home Manager profile, and user-level dev tools.
+# System package updates that need sudo (macOS softwareupdate --install, Linux apt/dnf)
+# are skipped or only listed so this can run unattended.
 
 set -l had_errors 0
 set -l swupd_pending 0
@@ -56,7 +57,7 @@ function update_jj_repo --argument-names name dir bookmark
 
         if test $can_rebase -eq 1
             echo "  $name: rebasing current branch onto $bookmark..."
-            jj rebase --branch @ --destination "$bookmark"; or begin
+            jj rebase --branch @ --onto "$bookmark"; or begin
                 echo "  ⚠ $name: rebase onto $bookmark failed (exit $status)"
                 set had_err 1
             end
@@ -79,7 +80,7 @@ echo ""
 # 1. macOS native updates
 # ──────────────────────────────────────────────
 echo "──────────────────────────────────────────"
-echo " 1/4  macOS updates"
+echo " 1/3  macOS updates"
 echo "──────────────────────────────────────────"
 if test (uname -s) = Darwin
     if type -q brew
@@ -129,104 +130,81 @@ else
 end
 echo ""
 
+# Refresh dotfiles before locking its path input and switching Home Manager.
+echo "  Updating dotfiles repository..."
+update_jj_repo dotfiles "$HOME/dotfiles" main; or set had_errors 1
+echo ""
+
 # ──────────────────────────────────────────────
 # 2. Nix-managed tools
 # ──────────────────────────────────────────────
 echo "──────────────────────────────────────────"
-echo " 2/4  nix tools"
+echo " 2/3  nix tools"
 echo "──────────────────────────────────────────"
 if type -q nix
-    set -l before_profile (readlink -f "$HOME/.nix-profile" 2>/dev/null)
+    set -l local_flake "path:$HOME/.config/nix/local"
+    set -l nix_ok 1
 
     echo "  Updating GitHub release pins..."
     "$HOME/dotfiles/nix/update-releases"; or begin
         echo "  ⚠ release pin update failed (exit $status)"
+        set nix_ok 0
+    end
+
+    # Refresh the hash-locked dotfiles path input (including new release pins) and home-manager
+    # without advancing nixpkgs past the 24h cooldown below.
+    if test $nix_ok -eq 1
+        nix flake update dotfiles home-manager --flake "$local_flake"; or begin
+            echo "  ⚠ dotfiles or home-manager input update failed (exit $status)"
+            set nix_ok 0
+        end
+    end
+
+    if test $nix_ok -eq 1
+        echo "  Updating nixpkgs (24h cooldown)..."
+        set -l nixpkgs_cutoff (jq -rn '(now - 86400) | strftime("%Y-%m-%dT%H:%M:%SZ")' 2>/dev/null)
+        set -l nixpkgs_rev ""
+        if test -n "$nixpkgs_cutoff"
+            set -l api_path "repos/NixOS/nixpkgs/commits?sha=nixpkgs-unstable&until=$nixpkgs_cutoff&per_page=1"
+            if type -q gh
+                set nixpkgs_rev (gh api "$api_path" --jq '.[0].sha' 2>/dev/null)
+            end
+            if not string match -qr '^[0-9a-f]{40}$' -- "$nixpkgs_rev"
+                set nixpkgs_rev (curl -fsSL "https://api.github.com/$api_path" 2>/dev/null | jq -r '.[0].sha // empty' 2>/dev/null)
+            end
+        end
+        if string match -qr '^[0-9a-f]{40}$' -- "$nixpkgs_rev"
+            nix flake lock "$local_flake" --override-input nixpkgs "github:NixOS/nixpkgs/$nixpkgs_rev"; or begin
+                echo "  ⚠ nix flake lock failed (exit $status)"
+                set nix_ok 0
+            end
+        else
+            echo "  ⚠ failed to resolve nixpkgs-unstable commit older than 24h; keeping existing nixpkgs pin"
+            set nix_ok 0
+        end
+    end
+
+    if test $nix_ok -eq 1
+        set -l before_gen (home-manager generations | head -n 1 | string match -r '/nix/store/[^ ]+')
+        if home-manager switch --flake "$local_flake#default"
+            if test -n "$before_gen"
+                set -l after_gen (home-manager generations | head -n 1 | string match -r '/nix/store/[^ ]+')
+                if test -n "$after_gen"
+                    nix store diff-closures "$before_gen" "$after_gen"; or set nix_ok 0
+                else
+                    echo "  ⚠ could not determine the new Home Manager generation"
+                    set nix_ok 0
+                end
+            else
+                echo "  No previous Home Manager generation; skipping closure comparison"
+            end
+        else
+            echo "  ⚠ Home Manager switch failed (exit $status)"
+            set nix_ok 0
+        end
+    end
+    if test $nix_ok -eq 0
         set had_errors 1
-    end
-
-    echo "  Updating nixpkgs (24h cooldown)..."
-    set -l nixpkgs_cutoff (jq -rn '(now - 86400) | strftime("%Y-%m-%dT%H:%M:%SZ")' 2>/dev/null)
-    set -l nixpkgs_rev ""
-    if test -n "$nixpkgs_cutoff"
-        set -l api_path "repos/NixOS/nixpkgs/commits?sha=nixpkgs-unstable&until=$nixpkgs_cutoff&per_page=1"
-        if type -q gh
-            set nixpkgs_rev (gh api "$api_path" --jq '.[0].sha' 2>/dev/null)
-        end
-        if not string match -qr '^[0-9a-f]{40}$' -- "$nixpkgs_rev"
-            set nixpkgs_rev (curl -fsSL "https://api.github.com/$api_path" 2>/dev/null | jq -r '.[0].sha // empty' 2>/dev/null)
-        end
-    end
-    if string match -qr '^[0-9a-f]{40}$' -- "$nixpkgs_rev"
-        nix flake lock "path:$HOME/dotfiles/nix" --override-input nixpkgs "github:NixOS/nixpkgs/$nixpkgs_rev"; or begin
-            echo "  ⚠ nix flake lock failed (exit $status)"
-            set had_errors 1
-        end
-    else
-        echo "  ⚠ failed to resolve nixpkgs-unstable commit older than 24h; keeping existing flake.lock"
-        set had_errors 1
-    end
-    if nix profile list --json 2>/dev/null | grep -q '"dotfiles":'
-        echo "  Migrating legacy dotfiles profile entry..."
-        if nix build --no-link "path:$HOME/dotfiles/nix"
-            nix profile remove dotfiles; or begin
-                echo "  ⚠ nix profile remove dotfiles failed (exit $status)"
-                set had_errors 1
-            end
-            nix profile add "path:$HOME/dotfiles/nix"; or begin
-                echo "  ⚠ nix profile add failed (exit $status)"
-                set had_errors 1
-            end
-        else
-            echo "  ⚠ nix build failed (exit $status); keeping existing dotfiles profile"
-            set had_errors 1
-        end
-    else if nix profile list --json 2>/dev/null | grep -q '"nix":'
-        echo "  Upgrading dotfiles profile..."
-        nix profile upgrade nix; or begin
-            echo "  ⚠ nix profile upgrade failed (exit $status)"
-            set had_errors 1
-        end
-    else
-        echo "  Installing dotfiles profile..."
-        nix profile add "path:$HOME/dotfiles/nix"; or begin
-            echo "  ⚠ nix profile add failed (exit $status)"
-            set had_errors 1
-        end
-    end
-
-    if test -f "$HOME/.config/nix/local/flake.nix"
-        echo "  Updating local flake inputs..."
-        nix flake update --flake "path:$HOME/.config/nix/local"; or begin
-            echo "  ⚠ local nix flake update failed (exit $status)"
-            set had_errors 1
-        end
-        if nix profile list --json 2>/dev/null | grep -q '"local"'
-            echo "  Upgrading local profile..."
-            nix profile upgrade local; or begin
-                echo "  ⚠ local nix profile upgrade failed (exit $status)"
-                set had_errors 1
-            end
-        else
-            echo "  Installing local profile..."
-            nix profile add "path:$HOME/.config/nix/local"; or begin
-                echo "  ⚠ local nix profile add failed (exit $status)"
-                set had_errors 1
-            end
-        end
-    end
-
-    set -l after_profile (readlink -f "$HOME/.nix-profile" 2>/dev/null)
-    if test -n "$before_profile"; and test -n "$after_profile"; and test "$before_profile" != "$after_profile"
-        set -l diff_output (nix store diff-closures "$before_profile" "$after_profile" 2>/dev/null)
-        if set -q diff_output[1]
-            printf "  %s\n" $diff_output
-        else
-            echo "  ✓ Nix profile updated (no package closure changes)"
-        end
-    else if test -z "$before_profile"; and test -n "$after_profile"
-        echo "  ✓ Installed dotfiles Nix profile"
-    else
-        echo "  ✓ Nix profile already up to date"
     end
 else
     echo "  ⚠ nix not found — install the global tool set manually"
@@ -238,7 +216,7 @@ echo ""
 # 3. User-level updates
 # ──────────────────────────────────────────────
 echo "──────────────────────────────────────────"
-echo " 3/4  user-level updates"
+echo " 3/3  user-level updates"
 echo "──────────────────────────────────────────"
 polytoken update; or begin
     echo "  ⚠ polytoken update failed (exit $status)"
@@ -261,32 +239,6 @@ nvim +PlugClean +PlugInstall +PlugUpdate +qall; or begin
 end
 echo ""
 
-# ──────────────────────────────────────────────
-# 4. jj-backed repos (fetch + fast-forward)
-# ──────────────────────────────────────────────
-echo "──────────────────────────────────────────"
-echo " 4/4  repos (jj git fetch + fast-forward)"
-echo "──────────────────────────────────────────"
-update_jj_repo dotfiles "$HOME/dotfiles" main; or set had_errors 1
-echo ""
-
-echo "  Checking chezmoi source against deployed files..."
-set -l chezmoi_tmp (mktemp)
-chezmoi diff --source="$HOME/dotfiles" >$chezmoi_tmp 2>&1
-set -l chezmoi_exit $status
-if test $chezmoi_exit -ne 0
-    echo "  ⚠ chezmoi diff failed (exit $chezmoi_exit)"
-    cat $chezmoi_tmp
-    set had_errors 1
-else if test -s $chezmoi_tmp
-    echo "  ℹ chezmoi: differences found between source and deployed files:"
-    cat $chezmoi_tmp
-else
-    echo "  ✓ chezmoi: source matches deployed files"
-end
-rm -f $chezmoi_tmp
-echo ""
-
 # Presence check: Nix-managed tools plus commands provisioned outside Nix.
 echo "──────────────────────────────────────────"
 echo " Tool presence check"
@@ -294,7 +246,7 @@ echo "────────────────────────�
 
 set -l tools_to_check \
     atuin bat bun cargo cargo-binstall cargo-nextest cargo-sweep \
-    curl direnv eza fd fzf gh git jcw jj just lavish-axi lavish-hub nix nvim pi polytoken rg \
+    curl direnv eza fd fish fzf gh git home-manager jcw jj just lavish-axi lavish-hub nix nvim pi polytoken rg \
     rustc rustup shellcheck ssh starship tig tmux tokei trash uv zoxide zstd
 
 if test (uname -s) = Darwin
@@ -354,3 +306,4 @@ for item in $summary_items
     echo $item
 end
 echo "========================================"
+exit $had_errors
