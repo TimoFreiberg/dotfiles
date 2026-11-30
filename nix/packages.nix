@@ -1,7 +1,5 @@
-{ pkgs }:
+{ pkgs, releasesFile ? ./releases.json }:
 let
-  # Prefer gitignored releases.lock.json (written by nix/update-releases and included via path: inputs) over tracked defaults.
-  releasesFile = if builtins.pathExists ./releases.lock.json then ./releases.lock.json else ./releases.json;
   releases = builtins.fromJSON (builtins.readFile releasesFile);
   system = pkgs.stdenv.hostPlatform.system;
   jcwTargets = {

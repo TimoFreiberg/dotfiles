@@ -4,7 +4,7 @@
 #   1. Tool shimming  — agent runs on host, tools delegate into container
 #      (via the container extension, CMD: sleep infinity)
 #   2. Full container — agent and tools both run inside the container
-#      (via the pi-docker wrapper, CMD: pi)
+#      (CMD: pi)
 #
 # Build: docker build -t pi-container .
 #
@@ -112,8 +112,8 @@ RUN echo "=== runtime PATH check (simulating container entry) ===" \
     done
 
 # --- Make tools accessible to any runtime UID ---
-# The container runs as HOST_UID:HOST_GID (pi-docker -u), not as the pi
-# user that owns these installs. Make /home/pi world-writable so tool
+# A container can run as a host UID:GID rather than the pi user that owns
+# these installs. Make /home/pi world-writable so tool
 # caches (.cargo, .bun, .local, .rustup, .cache), config subdirs, and
 # new installs all work for the runtime user.
 #
@@ -129,10 +129,8 @@ RUN echo "=== runtime PATH check (simulating container entry) ===" \
 #
 # Pre-create .cache and .config/jj/{repos,conf.d}. .cache is an
 # XDG-compliant default that some tools expect to exist. The jj dirs
-# are needed because pi-docker bind-mounts individual files under
-# conf.d/ (config.toml, user.toml, z-disable-signing.toml) — if those
-# dirs don't exist, Docker creates them as root:root 755 for the mount
-# parents, and jj can't write repos/<hash>/ config for per-repo state.
+# let jj write per-repository state even when configuration files are
+# bind-mounted under conf.d/.
 USER root
 RUN mkdir -p /home/pi/.cache \
              /home/pi/.config/jj/repos \
@@ -144,6 +142,6 @@ RUN mkdir -p /home/pi/.cache \
 ENV PATH="/home/pi/.cargo/bin:/home/pi/.bun/bin:/home/pi/.local/bin:$PATH" \
     HOME=/home/pi
 
-# Default user (overridden at runtime by pi-docker -u HOST_UID:HOST_GID)
+# Default user; a runtime user can be supplied with Docker's -u option.
 USER pi
 WORKDIR /workspace

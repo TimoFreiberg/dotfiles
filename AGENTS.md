@@ -1,5 +1,7 @@
 # Guidelines for my dotfiles repo
 
+Last verified: 2026-11-30
+
 ## Symlink layout
 
 Home Manager deploys configuration from the modules in `nix/home/` and source
@@ -13,8 +15,8 @@ modules, while others link into the Nix store or directly back to this checkout.
 | `config/polytoken/AGENTS.md` | `~/.config/pi/agent/AGENTS.md` | Nix store symlink via Home Manager |
 | `AGENTS.md` (repo root) | Not deployed to `$HOME` | Instructions for working in this repository |
 | `agents/skills/`, `agents/extensions/`, `agents/agents/` | `config/pi/agent/{skills,extensions,agents}` and `~/.config/{polytoken,pi/agent}/...` | In-repo symlinks under `config/pi/agent/`, deployed from the Nix store by Home Manager |
-| `bin/{polytoken-wrap,wrap-details,herdr-artifact,hpt,herdr-polytoken}` | `~/.local/bin/*` | Out-of-store symlinks to `~/dotfiles/bin/*` (edits apply immediately) |
-| `config/karabiner/` | `~/.config/karabiner` (macOS) | Direct directory symlink to the checkout so GUI saves write back |
+| `bin/{polytoken-wrap,wrap-details,herdr-polytoken}` | `~/.local/bin/*` | Out-of-store symlinks to `~/dotfiles/bin/*` (edits apply immediately) |
+| `config/karabiner/` | `~/.config/karabiner` (macOS) | Home Manager out-of-store symlink to the checkout so GUI saves write back |
 | `config/zed/keymap.json` | `~/.config/zed/keymap.json` | Out-of-store symlink so GUI keymap edits write back |
 
 Edit the source files in the first column rather than deployed links or
@@ -23,8 +25,12 @@ generated files in `$HOME`. Settings for `fish`, `starship`, `atuin`, `fzf`,
 are defined in `nix/home/*.nix`. Retained files in `config/` and `agents/`
 (such as skills, fish functions, Neovim config, Herdr mods, `hooks.json`, and
 `rex/init.lua`) are copied into the Nix store, so edits there or in `nix/home/`
-take effect only after refreshing the local `dotfiles` flake input and
-switching Home Manager (or running `bin/update`):
+take effect after committing changes, pointing `main` at the commit with
+`jj bookmark set main -r @-`, refreshing the local `dotfiles` flake input,
+and switching Home Manager (or running `bin/update` after updating `main`).
+The input tracks `main`, not uncommitted work in `@`, so unfinished changes
+are not deployed. The local flake template in
+`README.md` selects the optional release lock outside the checkout:
 
 ```sh
 nix flake update dotfiles --flake "path:$HOME/.config/nix/local"

@@ -1,6 +1,10 @@
 { config, lib, pkgs, ... }:
 let
-  custom = import ../packages.nix { inherit pkgs; };
+  cfg = config.dotfiles;
+  custom = import ../packages.nix {
+    inherit pkgs;
+    releasesFile = cfg.releasesLockFile;
+  };
 in {
   imports = [ ./shell.nix ./dev.nix ./agents.nix ./gui.nix ];
 
@@ -9,6 +13,11 @@ in {
       type = lib.types.str;
       default = "${config.home.homeDirectory}/dotfiles";
       description = "Location of the dotfiles checkout.";
+    };
+    releasesLockFile = lib.mkOption {
+      type = lib.types.path;
+      default = ../releases.json;
+      description = "Optional local release lock file overriding nix/releases.json.";
     };
     user.name = lib.mkOption { type = lib.types.str; description = "Jujutsu author name."; };
     user.email = lib.mkOption { type = lib.types.str; description = "Jujutsu author email."; };
@@ -32,7 +41,6 @@ in {
       LAVISH_AXI_HOST = "127.0.0.1";
       LAVISH_AXI_TELEMETRY = "off";
       BUN_INSTALL = "$HOME/.bun";
-      NOTE_FILE = "$HOME/Dropbox/notes/notes.md";
     };
     home.sessionPath = [
       "${config.dotfiles.repoDir}/bin"

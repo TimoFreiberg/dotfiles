@@ -25,7 +25,7 @@ username, and required Jujutsu author name and email:
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     home-manager.url = "github:nix-community/home-manager";
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
-    dotfiles.url = "path:/absolute/home/path/dotfiles";
+    dotfiles.url = "git+file:///absolute/home/path/dotfiles?ref=main";
     dotfiles.inputs.nixpkgs.follows = "nixpkgs";
     dotfiles.inputs.home-manager.follows = "home-manager";
   };
@@ -39,13 +39,14 @@ username, and required Jujutsu author name and email:
         inherit pkgs;
         modules = [
           dotfiles.homeManagerModules.default
-          {
+          ({ lib, ... }: {
+            dotfiles.releasesLockFile = lib.mkIf (builtins.pathExists ./releases.lock.json) ./releases.lock.json;
             home.username = "<username>";
             home.homeDirectory = "/absolute/home/path";
             home.stateVersion = "25.05";
             dotfiles.user.name = "<author name>";
             dotfiles.user.email = "<author email>";
-          }
+          })
         ];
       };
     };
@@ -55,9 +56,8 @@ username, and required Jujutsu author name and email:
 Before running the first switch, check for existing unmanaged files that Home
 Manager will refuse to overwrite and back up anything you want to keep. On a
 Mac where Karabiner-Elements has already created a real `~/.config/karabiner`
-directory, move or back it up first (`nix/home/gui.nix` links
-`~/.config/karabiner` directly to `config/karabiner` in the checkout and aborts
-activation if a real directory is in the way).
+directory, move or back it up first. Home Manager manages an out-of-store
+symlink from `~/.config/karabiner` to `config/karabiner` in the checkout.
 
 Run the initial switch:
 
@@ -65,14 +65,11 @@ Run the initial switch:
 nix run nixpkgs#home-manager -- switch --flake "path:$HOME/.config/nix/local#default"
 ```
 
-Keep `dotfiles.url` as a `path:` input rather than `git+file:`. A `git+file:`
-input omits gitignored files, so Nix would miss `nix/releases.lock.json`
-written by `nix/update-releases`. Because a `path:` input hashes the full
-directory tree including `.jj/` (which can change even during read-only `jj`
-commands that snapshot the working copy), Nix fails with a NAR hash mismatch
-against `~/.config/nix/local/flake.lock` when `.jj/` has changed since the last
-lock. Refresh the `dotfiles` input right before a manual switch, or run
-`$HOME/dotfiles/bin/update` to pull, refresh pins, and switch in one step:
+The `dotfiles` input tracks `main`, not uncommitted work in `@`. After committing
+changes, point `main` at the commit with `jj bookmark set main -r @-` and refresh
+the input before a manual switch. Alternatively, after updating `main`, run
+`$HOME/dotfiles/bin/update` to refresh release pins in
+`~/.config/nix/local/releases.lock.json`, update inputs, and switch in one step:
 
 ```sh
 nix flake update dotfiles --flake "path:$HOME/.config/nix/local"

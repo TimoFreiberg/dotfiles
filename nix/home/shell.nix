@@ -1,12 +1,7 @@
 { config, lib, ... }:
 {
   xdg.configFile."fish/functions" = {
-    # path: flake inputs include gitignored files, so exclude functions/local/ to keep machine-local functions out of the Nix store.
-    source = builtins.path {
-      path = ../../config/fish/functions;
-      name = "fish-functions";
-      filter = path: _: baseNameOf path != "local";
-    };
+    source = ../../config/fish/functions;
     recursive = true;
   };
 

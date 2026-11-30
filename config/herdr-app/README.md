@@ -1,6 +1,6 @@
 # Polytoken in Herdr
 
-Polytoken 0.9.9 and later report status to `herdr-core` directly via experimental OSC 7501, so `polytoken-wrap` (`bin/polytoken-wrap`, run via Node) does not emit status sequences. Inside Herdr (`HC_TERMINAL_ID`), `polytoken-wrap` enables Herdr compatibility mode (`HERDR_ENV=1`) and installs a status callback to record the session ID in terminal labels for explicit restore. When `OSC7577_TOKEN` is set (such as in Rex), the callback also emits signed OSC 7577 resume records. Outside both environments, `polytoken-wrap` runs `polytoken` unchanged. It does not install hooks, change permissions, or manage session history. `herdr-polytoken` and `hpt` remain forwarding shims in `bin/` for older configs and running sessions.
+Polytoken 0.9.9 and later report status to `herdr-core` directly via experimental OSC 7501, so `polytoken-wrap` (`bin/polytoken-wrap`, run via Node) does not emit status sequences. Inside Herdr (`HC_TERMINAL_ID`), `polytoken-wrap` enables Herdr compatibility mode (`HERDR_ENV=1`) and installs a status callback to record the session ID in terminal labels for explicit restore. When `OSC7577_TOKEN` is set (such as in Rex), the callback also emits signed OSC 7577 resume records. Outside both environments, `polytoken-wrap` runs `polytoken` unchanged. It does not install hooks, change permissions, or manage session history. `herdr-polytoken` remains a forwarding shim in `bin/` for older configs and running sessions.
 
 Fish's `pt` abbreviation expands to `polytoken-wrap`.
 
@@ -14,8 +14,8 @@ Check the wrapper and forwarding shims without launching a real model:
 
 ```sh
 node --check bin/polytoken-wrap
-bash -n bin/herdr-polytoken bin/hpt
-shellcheck bin/herdr-polytoken bin/hpt
+bash -n bin/herdr-polytoken
+shellcheck bin/herdr-polytoken
 ```
 
 Status reporting is advisory and doesn't prove that a task succeeded. Polytoken's [terminal status documentation](https://docs.polytoken.dev/using-polytoken/tui-orchestrators/#program-status-in-the-terminal) describes its working, blocked, done, error, and idle reports. Native status reporting also works without this wrapper. Terminals started by subagents aren't configured by the wrapper.
@@ -60,7 +60,7 @@ The task icon and Agents button use the same priority: blocked, done, working, i
 
 ### Artifacts
 
-`herdr-artifact add /path/to/page.html [--title "Title"]` registers an HTML page with the task that owns the calling terminal; lavish-kit (below) registers its pages through the same `task-tree` command. The page is stored as unread and Herdr shows a notification. On macOS builds whose `web.open` command takes a `background` argument, registration also adds a web-view tab to the task without selecting it or changing focus. The tab loads only when you select it, so the artifact stays unread until then. Other builds only store and notify. Automatic opening respects Lavish reviews the user has ended, and it reports errors instead of falling back to an external browser.
+Lavish-kit (below) registers HTML pages with the task that owns the calling terminal through the `task-tree` command. The page is stored as unread and Herdr shows a notification. On macOS builds whose `web.open` command takes a `background` argument, registration also adds a web-view tab to the task without selecting it or changing focus. The tab loads only when you select it, so the artifact stays unread until then. Other builds only store and notify. Automatic opening respects Lavish reviews the user has ended, and it reports errors instead of falling back to an external browser.
 
 Cmd-Shift-A, or the Artifacts button with its unread count in the tab bar, opens a modal listing the task's pages, newest first. The search field fuzzy-matches titles and paths. Enter opens the first match unless you've picked another with Up/Down or Tab/Shift-Tab; the selection wraps and the search field keeps focus. Opening a page runs it through Lavish, marks it read, and closes the modal. On macOS builds with `web.open` the page opens in a web-view tab labeled with its title; other builds use an external browser. If opening fails, the error stays in the modal so you can retry. Escape or × closes it. The shortcut works while the sidebar is hidden.
 
@@ -91,7 +91,7 @@ Word deletion uses Herdr's native binding: Option-Backspace on macOS or Ctrl-Bac
 
 ### Install and test
 
-Home Manager deploys the `workspace-tasks` layout, its mods, and `herdr-artifact`, and deploys `keys.json` on macOS for the shortcuts above. Switch with `herdr-app do layout.switch '{"name":"workspace-tasks"}'`, or pass another installed layout name to switch back. To remove the layout, switch away first, drop its entries from `nix/home/agents.nix`, and switch Home Manager again. Registered pages are not deleted.
+Home Manager deploys the `workspace-tasks` layout and its mods, and deploys `keys.json` on macOS for the shortcuts above. Switch with `herdr-app do layout.switch '{"name":"workspace-tasks"}'`, or pass another installed layout name to switch back. To remove the layout, switch away first, drop its entries from `nix/home/agents.nix`, and switch Home Manager again. Registered pages are not deleted.
 
 Run each behavior test file separately; `node` runs only the first file it's given:
 

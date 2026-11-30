@@ -14,7 +14,6 @@ import pytest
 BIN_DIR = Path(__file__).resolve().parents[1] / "bin"
 SCRIPT = BIN_DIR / "polytoken-wrap"
 HERDR_SHIM = BIN_DIR / "herdr-polytoken"
-HPT_SHIM = BIN_DIR / "hpt"
 JQ = shutil.which("jq")
 PTY_HANDLES = []
 TEST_TOKEN = "dummy-token-replace-me"
@@ -169,11 +168,10 @@ def test_standalone_passthrough(harness, extra):
         assert "HERDR_ENV=legacy" in env and "HERDR_PANE_ID=old" in env
 
 
-@pytest.mark.parametrize("shim", [HERDR_SHIM, HPT_SHIM])
-def test_compat_shims_forward_to_polytoken_wrap(harness, shim):
+def test_compat_shim_forwards_to_polytoken_wrap(harness):
     tmp, _, _ = harness
     result = run(harness, "new", extra={"OSC7577_TOKEN": TEST_TOKEN, "REX_BLOCK": "block:abc"},
-                 script=shim)
+                 script=HERDR_SHIM)
     assert result.returncode == 0
     env = parse_env(tmp / "env")
     assert env["HERDR_BIN_PATH"] == str(SCRIPT)

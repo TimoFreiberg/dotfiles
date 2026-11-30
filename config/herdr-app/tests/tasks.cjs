@@ -5,27 +5,6 @@ const child = require('node:child_process');
 const os = require('node:os');
 const pathModule = require('node:path');
 const source = fs.readFileSync('config/herdr-app/mods/task-tree/main.js', 'utf8').replace(/^import .*;\n/gm, '').replace('export default class', 'class');
-{
-  const dir = fs.mkdtempSync(pathModule.join(os.tmpdir(), 'artifact-test-'));
-  try {
-    const html = pathModule.join(dir, 'page with spaces.html'), capture = pathModule.join(dir, 'args.json');
-    const fake = pathModule.join(dir, 'herdr-app');
-    fs.writeFileSync(fake, '#!/bin/sh\nprintf "%s" "$2" > "$CAPTURE"\n'); fs.chmodSync(fake, 0o755);
-    const run = (text, args = []) => {
-      fs.writeFileSync(html, text);
-      const result = child.spawnSync('bash', ['bin/herdr-artifact', 'add', html, ...args], {encoding:'utf8', env:{...process.env, HC_TERMINAL_ID:'t-test', PATH:dir + ':' + process.env.PATH, CAPTURE:capture}});
-      assert.equal(result.status, 0, result.stderr);
-      const command = fs.readFileSync(capture, 'utf8'); assert.ok(command.startsWith('task-tree.artifact:'));
-      return JSON.parse(command.slice('task-tree.artifact:'.length));
-    };
-    assert.equal(run('<TITLE class="x">  Hello\n world </TITLE>').title, 'Hello world');
-    assert.equal(run('<p>Untitled</p>').title, 'page with spaces.html');
-    const custom = run('<title>Ignored</title>', ['--title', 'Quoted " title']);
-    assert.equal(custom.title, 'Quoted " title'); assert.equal(custom.terminal, 't-test'); assert.equal(custom.path, fs.realpathSync(html));
-    const noTerminal = child.spawnSync('bash', ['bin/herdr-artifact', 'add', '/missing'], {encoding:'utf8', env:{...process.env, HC_TERMINAL_ID:''}});
-    assert.equal(noTerminal.status, 0); assert.match(noTerminal.stdout, /not registered/);
-  } finally { fs.rmSync(dir, {recursive:true, force:true}); }
-}
 const agentLogic = fs.readFileSync('config/herdr-app/mods/task-tree/agent-logic.js', 'utf8').replace(/^export /gm, '');
 const {taskAgents, taskAgentStatus, observeTaskAgents} = vm.runInNewContext(agentLogic + '\n({taskAgents, taskAgentStatus, observeTaskAgents})');
 const artifactLogic = fs.readFileSync('config/herdr-app/mods/task-tree/artifact-logic.js', 'utf8').replace(/^export /gm, '');

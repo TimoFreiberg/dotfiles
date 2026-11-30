@@ -130,7 +130,7 @@ else
 end
 echo ""
 
-# Refresh dotfiles before locking its path input and switching Home Manager.
+# Refresh dotfiles before locking its Git input and switching Home Manager.
 echo "  Updating dotfiles repository..."
 update_jj_repo dotfiles "$HOME/dotfiles" main; or set had_errors 1
 echo ""
@@ -142,16 +142,20 @@ echo "────────────────────────�
 echo " 2/3  nix tools"
 echo "──────────────────────────────────────────"
 if type -q nix
-    set -l local_flake "path:$HOME/.config/nix/local"
+    set -l local_nix_dir "$HOME/.config/nix/local"
+    if set -q XDG_CONFIG_HOME; and test -n "$XDG_CONFIG_HOME"
+        set local_nix_dir "$XDG_CONFIG_HOME/nix/local"
+    end
+    set -l local_flake "path:$local_nix_dir"
     set -l nix_ok 1
 
     echo "  Updating GitHub release pins..."
-    "$HOME/dotfiles/nix/update-releases"; or begin
+    "$HOME/dotfiles/nix/update-releases" "$local_nix_dir/releases.lock.json"; or begin
         echo "  ⚠ release pin update failed (exit $status)"
         set nix_ok 0
     end
 
-    # Refresh the hash-locked dotfiles path input (including new release pins) and home-manager
+    # Refresh the dotfiles Git input and home-manager
     # without advancing nixpkgs past the 24h cooldown below.
     if test $nix_ok -eq 1
         nix flake update dotfiles home-manager --flake "$local_flake"; or begin
