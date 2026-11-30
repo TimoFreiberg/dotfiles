@@ -31,7 +31,7 @@ in {
     # so version strings can briefly diverge around NixOS release branch-offs.
     home.enableNixpkgsReleaseCheck = false;
     home.packages = with pkgs; [
-      bun cargo-binstall cargo-nextest cargo-sweep delta eza fd gh jq just neovim
+      _1password-cli bun cargo-binstall cargo-nextest cargo-sweep delta eza fd gh jq just neovim
       nodejs ripgrep ripgrep-all rustup shellcheck tokei uv
       custom.jcw custom.lavish-hub custom.lavish-axi
     ];

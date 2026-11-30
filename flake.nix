@@ -14,7 +14,10 @@
       # Machine identity lives in ~/.config/nix/local outside this public repo,
       # so check evaluation with synthetic user settings.
       evaluateHome = system: identity: home-manager.lib.homeManagerConfiguration {
-        pkgs = nixpkgs.legacyPackages.${system};
+        pkgs = import nixpkgs {
+          inherit system;
+          config.allowUnfree = true;
+        };
         modules = [
           ./nix/home
           ({ ... }: {

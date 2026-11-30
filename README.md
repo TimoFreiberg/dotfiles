@@ -33,7 +33,10 @@ username, and required Jujutsu author name and email:
   outputs = { nixpkgs, home-manager, dotfiles, ... }:
     let
       system = "<system>";
-      pkgs = nixpkgs.legacyPackages.${system};
+      pkgs = import nixpkgs {
+        inherit system;
+        config.allowUnfree = true;
+      };
     in {
       homeConfigurations.default = home-manager.lib.homeManagerConfiguration {
         inherit pkgs;
