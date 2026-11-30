@@ -31,8 +31,8 @@ in {
     # so version strings can briefly diverge around NixOS release branch-offs.
     home.enableNixpkgsReleaseCheck = false;
     home.packages = with pkgs; [
-      _1password-cli bun cargo-binstall cargo-nextest cargo-sweep delta eza fd gh jq just neovim
-      nodejs ripgrep ripgrep-all rustup shellcheck tokei uv
+      _1password-cli bun cargo-binstall cargo-nextest cargo-sweep curl delta eza fd gh git jq just neovim
+      nodejs ripgrep ripgrep-all rustup shellcheck tig tokei trash-cli uv zstd
       custom.jcw custom.lavish-hub custom.lavish-axi custom.polytoken
     ];
     home.sessionVariables = {
