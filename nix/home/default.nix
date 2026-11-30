@@ -33,7 +33,7 @@ in {
     home.packages = with pkgs; [
       _1password-cli bun cargo-binstall cargo-nextest cargo-sweep delta eza fd gh jq just neovim
       nodejs ripgrep ripgrep-all rustup shellcheck tokei uv
-      custom.jcw custom.lavish-hub custom.lavish-axi
+      custom.jcw custom.lavish-hub custom.lavish-axi custom.polytoken
     ];
     home.sessionVariables = {
       EDITOR = "nvim";

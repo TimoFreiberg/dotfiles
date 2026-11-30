@@ -7,6 +7,11 @@ let
     aarch64-linux = "aarch64-unknown-linux-gnu";
     x86_64-linux = "x86_64-unknown-linux-gnu";
   };
+  polytokenTargets = {
+    aarch64-darwin = "macos-arm64";
+    aarch64-linux = "linux-arm64";
+    x86_64-linux = "linux-amd64";
+  };
 in
 {
   jcw = pkgs.stdenvNoCC.mkDerivation {
@@ -79,6 +84,28 @@ in
       description = "Lavish CLI for interactive HTML artifacts";
       homepage = "https://github.com/kunchenguid/lavish-axi";
       mainProgram = "lavish-axi";
+    };
+  };
+  polytoken = pkgs.stdenvNoCC.mkDerivation {
+    pname = "polytoken";
+    version = releases.polytoken.version;
+    src = pkgs.fetchurl {
+      url = "https://dl.polytoken.dev/${releases.polytoken.version}/${polytokenTargets.${system}}/polytoken";
+      sha256 = releases.polytoken.sha256.${system};
+    };
+    dontUnpack = true;
+    dontConfigure = true;
+    dontBuild = true;
+    dontFixup = true;
+    installPhase = ''
+      runHook preInstall
+      install -Dm755 "$src" "$out/bin/polytoken"
+      runHook postInstall
+    '';
+    meta = {
+      description = "Polytoken LLM harness CLI";
+      homepage = "https://docs.polytoken.dev";
+      mainProgram = "polytoken";
     };
   };
 }

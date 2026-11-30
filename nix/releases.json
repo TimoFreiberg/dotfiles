@@ -10,5 +10,13 @@
   "lavish-hub": {
     "version": "0.2.3",
     "sha256": "ae3ba031a7e94c1f82b0721180fb9a11293243f52ea894061ed7f0c301d099b6"
+  },
+  "polytoken": {
+    "version": "0.9.11",
+    "sha256": {
+      "aarch64-darwin": "9f81d42b5bc866966fc542b22a35e570129c349158cdb20e61834f3e67b88aba",
+      "aarch64-linux": "1831adb1d11e0b924565fb0c6da3901fa3b22ba9bd3aa1e5031208ace906059c",
+      "x86_64-linux": "014e1c408c6bc885d2f86e7738061d59214fd6c73ef82274eb2d2ee7a71aa947"
+    }
   }
 }

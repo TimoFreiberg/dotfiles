@@ -222,11 +222,6 @@ echo ""
 echo "──────────────────────────────────────────"
 echo " 3/3  user-level updates"
 echo "──────────────────────────────────────────"
-polytoken update; or begin
-    echo "  ⚠ polytoken update failed (exit $status)"
-    set had_errors 1
-end
-
 if test -d "$HOME/src"
     echo "  Cleaning old Cargo build artifacts under $HOME/src..."
     cargo sweep --time 3 -r "$HOME/src"; or begin

@@ -46,6 +46,17 @@ lh_ver="${lh_tag#v}"
 lh_sums="$(curl -fsSL "https://github.com/$lh_repo/releases/download/$lh_tag/SHA256SUMS")"
 lh_sha256="$(lookup_sha256 "$lh_sums" "lavish-hub.tgz")"
 
+pt_ver="$(curl -fsSL "https://dl.polytoken.dev/channels.json" | jq -r '.channels.latest // empty')"
+if [[ -z "$pt_ver" ]]; then
+  echo "Failed to resolve latest polytoken version from channels.json" >&2
+  exit 1
+fi
+pt_linux_sums="$(curl -fsSL "https://dl.polytoken.dev/$pt_ver/SHA256SUMS.linux")"
+pt_macos_sums="$(curl -fsSL "https://dl.polytoken.dev/$pt_ver/SHA256SUMS.macos")"
+pt_aarch64_darwin="$(lookup_sha256 "$pt_macos_sums" "macos-arm64/polytoken")"
+pt_aarch64_linux="$(lookup_sha256 "$pt_linux_sums" "linux-arm64/polytoken")"
+pt_x86_64_linux="$(lookup_sha256 "$pt_linux_sums" "linux-amd64/polytoken")"
+
 tmp_file="$(mktemp "$out_file.XXXXXX")"
 trap 'rm -f "$tmp_file"' EXIT
 
@@ -56,6 +67,10 @@ jq -n \
   --arg jcw_xl "$jcw_x86_64_linux" \
   --arg lh_ver "$lh_ver" \
   --arg lh_sha "$lh_sha256" \
+  --arg pt_ver "$pt_ver" \
+  --arg pt_ad "$pt_aarch64_darwin" \
+  --arg pt_al "$pt_aarch64_linux" \
+  --arg pt_xl "$pt_x86_64_linux" \
   '{
     jcw: {
       version: $jcw_ver,
@@ -68,6 +83,14 @@ jq -n \
     "lavish-hub": {
       version: $lh_ver,
       sha256: $lh_sha
+    },
+    polytoken: {
+      version: $pt_ver,
+      sha256: {
+        "aarch64-darwin": $pt_ad,
+        "aarch64-linux": $pt_al,
+        "x86_64-linux": $pt_xl
+      }
     }
   }' >"$tmp_file"
 
