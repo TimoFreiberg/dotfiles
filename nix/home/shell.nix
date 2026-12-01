@@ -41,9 +41,6 @@
       if test -f "$HOME/.local/share/fish/machine.fish"
         source "$HOME/.local/share/fish/machine.fish"
       end
-      if test -f "$HOME/.local/share/fish/secrets.fish"
-        source "$HOME/.local/share/fish/secrets.fish"
-      end
     '';
   };
 
@@ -103,18 +100,11 @@
     [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
     [ -f "${config.home.profileDirectory}/etc/profile.d/hm-session-vars.sh" ] && . "${config.home.profileDirectory}/etc/profile.d/hm-session-vars.sh"
   '';
-  # Export simple 'set -gx NAME VALUE' entries from secrets.fish for non-interactive zsh callers.
+  # Source optional machine/work env hook for non-interactive zsh callers.
   home.file.".zshenv".text = ''
     [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
     typeset -U path PATH
     [ -f "${config.home.profileDirectory}/etc/profile.d/hm-session-vars.sh" ] && . "${config.home.profileDirectory}/etc/profile.d/hm-session-vars.sh"
-    if [[ -r "$HOME/.local/share/fish/secrets.fish" ]]; then
-      while read -r __k __f __n __v; do
-        [[ $__k == set && -n $__n ]] || continue
-        __v=''${__v#[\"\']}; __v=''${__v%[\"\']}
-        export "$__n=$__v"
-      done < "$HOME/.local/share/fish/secrets.fish"
-      unset __k __f __n __v
-    fi
+    [ -r "$HOME/.config/shell/local-env.sh" ] && . "$HOME/.config/shell/local-env.sh"
   '';
 }
