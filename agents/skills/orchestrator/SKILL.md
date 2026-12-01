@@ -105,7 +105,7 @@ removed. Otherwise, defer cleanup and report why.
 
 ## 5. Prose
 
-Once cleanup is complete or deferred, run @skill:polish-prose on
+Once cleanup is complete or deferred, run @skill:prose on
 `<base>..<latest>` and commit its file edits. When the plan defines a commit
 sequence, squash edits into the commits they change and re-verify each
 affected commit. Record the final commit ID after this step.

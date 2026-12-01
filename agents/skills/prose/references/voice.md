@@ -1,6 +1,5 @@
 # Preferred voice
 
-Apply this on top of the deslop rules. Where the two disagree, this file wins.
 All examples below are invented.
 
 ## Overall
@@ -8,8 +7,12 @@ All examples below are invented.
 Practical and direct, about the change at hand. Explain the concrete cause and
 consequence, not the value of the change. Confidence tracks evidence: use
 "should", "might", or "probably" when the outcome isn't verified, and say what
-a fix doesn't cover. Contractions, "we", and parentheses are normal. Stop when
-the useful information ends; no wrap-up.
+a fix doesn't cover. Never invent certainty, test results, or follow-ups.
+
+Contractions, "we", and parentheses (for caveats and qualifiers) are normal.
+Length follows the content: a detailed causal chain or caveat is worth the
+words, and a one-line subject with no body is fine for a trivial change. Stop
+when the useful information ends; no wrap-up.
 
 Cut what the reader doesn't need in order to act: context they already have,
 how a result was found, reassurance. Keep conditions and limits. A shorter
@@ -20,21 +23,10 @@ commit message next to its diff, a review comment next to the author's own
 code. Don't restate that. Spend the words on what they can't see from there:
 why, the condition that triggers it, the consequence.
 
-## Overrides to deslop
-
-- Passive voice is fine when the affected thing is the subject that matters:
-  "The widget is removed when its timer expires."
-- Naming the actor doesn't mean inventing one. If no person did it, describe
-  the result ("The test fails with an empty store"), and don't claim "I
-  tested" for checks you didn't run yourself.
-- A list of three is fine when there are three separate items. Don't build
-  triplets for rhythm.
-- Parentheses are common and welcome for caveats and qualifiers.
-- Length follows the content. A detailed causal chain or a caveat is worth the
-  words; a one-line subject with no body is fine for trivial changes.
-- Hedges are fine when they're honest ("I haven't checked whether this helps
-  with an empty store"). Never invent certainty, test results, or follow-ups.
-- Still no em dashes, and avoid semicolons.
+Prefer active voice, but passive voice is fine when the affected thing is the
+subject that matters ("The widget is removed when its timer expires."). Don't
+invent a human actor when none acted ("The test fails with an empty store"),
+and don't claim "I tested" for checks you didn't run yourself.
 
 ## Commit messages
 
@@ -70,12 +62,14 @@ result, a question.
 > I left the old cleanup path in place for now. Should we remove it in a
 > separate PR?
 
-Reviewers read the description next to the diff. Describe behavior, risk, and
-what's blocking the merge, not the code:
+Reviewers read the description next to the diff, which already shows the
+plumbing. Describe what changes for the person running it (the workflow, the
+visible effect), the risks, and what's blocking the merge, not the code:
 
-- No lists of added functions, types, or files. "Adds FFI accessors for the
-  new claims" beats naming all ten. Design reasons (a lifetime invariant, why
-  a union) go in code comments, not the PR.
+- No lists of added functions, types, or files, and no internal field or
+  storage names. "Adds FFI accessors for the new claims" beats naming all ten.
+  Design reasons (a lifetime invariant, why a union) go in code comments, not
+  the PR.
 - Put blockers and release holds (dependencies, "don't release beyond canary
   until…") near the top, and state each fact once, not again in a later
   section.
@@ -83,9 +77,10 @@ what's blocking the merge, not the code:
   "None, because…".
 - Report only testing the reviewer can't see: perf runs, manual checks,
   canaries. CI and the test files already show which tests exist and pass.
-- Don't answer checklist items in advance ("Adds no `unwrap` on input
-  paths") or tell reviewers where to focus ("X is the main thing to check:").
-  State the fact itself.
+- Mention only what a reviewer wouldn't assume. Skip expected behavior and
+  defensive negatives ("Read-only, doesn't deploy anything", "Adds no `unwrap`
+  on input paths"), and don't tell reviewers where to focus ("X is the main
+  thing to check:", just state the point).
 - Skip reasons the reader can work out. "Depends on #11, which has to merge
   first" needs no "because we pin its head (full SHA)".
 
@@ -104,7 +99,17 @@ with `TODO:` rather than glossing over them.
 
 ## Don't
 
-- Promotional or sweeping language ("robust", "comprehensive", "seamless").
+- Em dashes, semicolons (where a comma or period works), unicode arrows, or
+  bold-first bullet lists.
+- Filler openers, meta-commentary, or wrap-ups ("Here's the thing:", "It's
+  worth noting", "In this section…", "In conclusion…", "Despite these
+  challenges…").
+- AI rhetorical tics: binary contrasts ("Not X. Y."), self-posed rhetorical
+  questions ("The result? A crash."), dramatic fragments, or rhythm-driven
+  triplets (a list of three is fine when there are three separate items).
+- Promotional, vague, or AI-tell phrasing ("robust", "comprehensive",
+  "seamless", "delve", "quietly", "leverage", "serves as", "highlighting its
+  importance"). Name the specific thing.
 - Headings or summaries on small changes.
 - Lowercase, humor, or hedging as a tic in every paragraph. They're options.
 - British spellings; use US English.
