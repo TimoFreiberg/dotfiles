@@ -1,6 +1,6 @@
 ---
 name: lavish
-description: Use when the operator explicitly asks for an HTML or Lavish artifact, or when another skill such as review-prep says to present via Lavish.
+description: Use when the operator explicitly asks for an HTML or Lavish artifact, or when another skill such as review-brief says to present via Lavish.
 license: MIT
 ---
 <!-- Adapted from https://github.com/kunchenguid/lavish-axi/blob/main/skills/lavish/SKILL.md; see LICENSE. -->

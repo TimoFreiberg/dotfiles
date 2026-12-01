@@ -1,5 +1,5 @@
 ---
-name: review-prep
+name: review-brief
 description: "Use when the operator needs to sign off on a change they didn't write line by line: their own branch before opening a PR, or someone else's PR"
 ---
 
