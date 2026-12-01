@@ -20,6 +20,10 @@ Make each decision once and let the rest follow from it, rather than
 restating it per case. Leave out what the harness and tools already handle.
 Prefer porting a good existing skill over elaborating your own.
 
+The `description` field only tells the agent when to load the skill: keep it
+to a high-level summary (or broad trigger guidance when the skill should load
+often), with no implementation details.
+
 When you cut something, say what and why, so the operator can put it back.
 
 For instructions that touch credentials, shell, or version control, also read
