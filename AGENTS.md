@@ -29,8 +29,10 @@ take effect after committing changes, pointing `main` at the commit with
 `jj bookmark set main -r @-`, refreshing the local `dotfiles` flake input,
 and switching Home Manager (or running `bin/update` after updating `main`).
 The input tracks `main`, not uncommitted work in `@`, so unfinished changes
-are not deployed. The local flake template in
-`README.md` selects the optional release lock outside the checkout:
+are not deployed. On fleet-managed machines (see `docs/fleet.md`), `bin/update`
+automatically delegates to `update-all --fast` (`update --full` for a full
+update). On standalone machines, the local flake template in `README.md` selects
+the optional release lock outside the checkout:
 
 ```sh
 nix flake update dotfiles --flake "path:$HOME/.config/nix/local"

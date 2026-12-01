@@ -3,6 +3,33 @@
 # Update Homebrew (on macOS), the Home Manager profile, and user-level dev tools.
 # System package updates that need sudo (macOS softwareupdate --install, Linux apt/dnf)
 # are skipped or only listed so this can run unattended.
+#
+# On fleet-managed machines (see docs/fleet.md), delegates to `update-all`:
+#   update                  -> update-all --fast
+#   update --full [args...] -> update-all [args...]
+#   update <args...>        -> update-all <args...>
+
+set -l fleet_cmd (command -v update-all 2>/dev/null)
+if test -n "$fleet_cmd"
+    set -l fleet_real (path resolve "$fleet_cmd" 2>/dev/null)
+    if test -n "$fleet_real"
+        set -l fleet_dir (path dirname (path dirname "$fleet_real"))
+        if test -f "$fleet_dir/flake.nix"; and test -f "$fleet_dir/fleet.json"
+            if test (count $argv) -eq 0
+                echo "Fleet setup detected ($fleet_dir) — running: update-all --fast"
+                echo "(Pass --full for a full fleet update, or any update-all flags.)"
+                exec "$fleet_cmd" --fast
+            else if test "$argv[1]" = "--full"
+                set -l rest $argv[2..-1]
+                echo "Fleet setup detected ($fleet_dir) — running: update-all"(string join " " -- "" $rest)
+                exec "$fleet_cmd" $rest
+            else
+                echo "Fleet setup detected ($fleet_dir) — running: update-all $argv"
+                exec "$fleet_cmd" $argv
+            end
+        end
+    end
+end
 
 set -l had_errors 0
 set -l swupd_pending 0
@@ -149,10 +176,19 @@ if type -q nix
     set -l local_flake "path:$local_nix_dir"
     set -l nix_ok 1
 
-    echo "  Updating GitHub release pins..."
-    "$HOME/dotfiles/nix/update-releases" "$local_nix_dir/releases.lock.json"; or begin
-        echo "  ⚠ release pin update failed (exit $status)"
+    if not test -f "$local_nix_dir/flake.nix"
+        echo "  ⚠ No local flake found at $local_nix_dir/flake.nix"
+        echo "    For a standalone machine, create it from README.md."
+        echo "    For a fleet-managed machine, ensure update-all is on PATH (see docs/fleet.md)."
         set nix_ok 0
+    end
+
+    if test $nix_ok -eq 1
+        echo "  Updating GitHub release pins..."
+        "$HOME/dotfiles/nix/update-releases" "$local_nix_dir/releases.lock.json"; or begin
+            echo "  ⚠ release pin update failed (exit $status)"
+            set nix_ok 0
+        end
     end
 
     # Refresh the dotfiles Git input and home-manager

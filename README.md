@@ -3,8 +3,9 @@
 This repository exports a shared Home Manager module (`dotfiles.homeManagerModules.default`)
 and custom CLI packages for macOS (`aarch64-darwin`) and Linux (`aarch64-linux`,
 `x86_64-linux`). Machine-specific settings (system, username, home directory,
-Jujutsu identity, and local flake locks) live in an untracked flake at
-`~/.config/nix/local` outside this public repository.
+Jujutsu identity, and local flake locks) live outside this public repository — either
+in an untracked standalone flake at `~/.config/nix/local` (below) or in a separate
+multi-machine fleet repository (see [`docs/fleet.md`](docs/fleet.md)).
 
 Install Nix with flakes enabled, then clone this repository, replacing
 `REPOSITORY_URL` with its clone URL:
@@ -72,7 +73,10 @@ The `dotfiles` input tracks `main`, not uncommitted work in `@`. After committin
 changes, point `main` at the commit with `jj bookmark set main -r @-` and refresh
 the input before a manual switch. Alternatively, after updating `main`, run
 `$HOME/dotfiles/bin/update` to refresh release pins in
-`~/.config/nix/local/releases.lock.json`, update inputs, and switch in one step:
+`~/.config/nix/local/releases.lock.json`, update inputs, and switch in one step
+(on fleet-managed machines, `bin/update` automatically delegates to
+`update-all --fast`; pass `--full` for a full fleet update — see
+[`docs/fleet.md`](docs/fleet.md)):
 
 ```sh
 nix flake update dotfiles --flake "path:$HOME/.config/nix/local"
