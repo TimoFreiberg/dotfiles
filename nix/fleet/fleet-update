@@ -17,7 +17,14 @@ set -euo pipefail
 #   fleet-update --repo <dir>        Override fleet directory (default: $FLEET_DIR or ~/.config/nix/fleet-dir)
 #   fleet-update -v, --verbose       Show full command output instead of compact change summaries
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+_src="${BASH_SOURCE[0]}"
+while [ -L "$_src" ]; do
+  _dir="$(cd -- "$(dirname -- "$_src")" && pwd -P)"
+  _src="$(readlink "$_src")"
+  [[ "$_src" != /* ]] && _src="$_dir/$_src"
+done
+SCRIPT_DIR="$(cd -- "$(dirname -- "$_src")" && pwd -P)"
+unset _src _dir
 UPDATE_RELEASES_BIN="$(cd -- "$SCRIPT_DIR/.." && pwd -P)/update-releases"
 STATE_ROOT="${XDG_STATE_HOME:-$HOME/.local/state}/fleet-update"
 LOCK_DIR="$STATE_ROOT/lock"
