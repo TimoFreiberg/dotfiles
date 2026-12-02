@@ -579,8 +579,8 @@ deploy_remote_hosts() {
     if [ "$kind" = "linux-hm" ] || [ "$kind" = "nixos" ]; then
       local host_log="$tmp_work/remote-$host.log"
       set +e
-      ssh -o BatchMode=yes "$ssh_host" bash -s -- \
-        "$repo_url" "$remote_repo_dir" "$subdir" "$kind" "$hm_cfg" "$nixos_cfg" "$nixos_migrated" "$MODE" "$VERBOSE" "$pt_symlinks" \
+      ssh -o BatchMode=yes "$ssh_host" "bash -s -- $(printf '%q ' \
+        "$repo_url" "$remote_repo_dir" "$subdir" "$kind" "$hm_cfg" "$nixos_cfg" "$nixos_migrated" "$MODE" "$VERBOSE" "$pt_symlinks")" \
         >"$host_log" 2>&1 <<'EOF'
 set -euo pipefail
 export PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH"
