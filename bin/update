@@ -9,25 +9,49 @@
 #   update --full [args...] -> update-all [args...]
 #   update <args...>        -> update-all <args...>
 
-set -l fleet_cmd (command -v update-all 2>/dev/null)
-if test -n "$fleet_cmd"
-    set -l fleet_real (path resolve "$fleet_cmd" 2>/dev/null)
-    if test -n "$fleet_real"
-        set -l fleet_dir (path dirname (path dirname "$fleet_real"))
-        if test -f "$fleet_dir/flake.nix"; and test -f "$fleet_dir/fleet.json"
-            if test (count $argv) -eq 0
-                echo "Fleet setup detected ($fleet_dir) — running: update-all --fast"
-                echo "(Pass --full for a full fleet update, or any update-all flags.)"
-                exec "$fleet_cmd" --fast
-            else if test "$argv[1]" = "--full"
-                set -l rest $argv[2..-1]
-                echo "Fleet setup detected ($fleet_dir) — running: update-all"(string join " " -- "" $rest)
-                exec "$fleet_cmd" $rest
-            else
-                echo "Fleet setup detected ($fleet_dir) — running: update-all $argv"
-                exec "$fleet_cmd" $argv
+set -l fleet_dir ""
+set -l fleet_cmd ""
+set -l xdg_cfg "$HOME/.config"
+if set -q XDG_CONFIG_HOME; and test -n "$XDG_CONFIG_HOME"
+    set xdg_cfg "$XDG_CONFIG_HOME"
+end
+
+if set -q FLEET_DIR; and test -n "$FLEET_DIR"
+    set fleet_dir "$FLEET_DIR"
+    set fleet_cmd (path resolve (path dirname (status filename))/../nix/fleet/fleet-update)
+else if test -r "$xdg_cfg/nix/fleet-dir"
+    set fleet_dir (string trim -- (head -n 1 "$xdg_cfg/nix/fleet-dir"))
+    set fleet_cmd (path resolve (path dirname (status filename))/../nix/fleet/fleet-update)
+else
+    set -l path_cmd (command -v update-all 2>/dev/null)
+    if test -n "$path_cmd"
+        set -l fleet_real (path resolve "$path_cmd" 2>/dev/null)
+        if test -n "$fleet_real"
+            set -l candidate (path dirname (path dirname "$fleet_real"))
+            if test -f "$candidate/flake.nix"; and test -f "$candidate/fleet.json"
+                set fleet_dir "$candidate"
+                set fleet_cmd "$path_cmd"
             end
         end
+    end
+end
+
+if test -n "$fleet_dir"; and test -f "$fleet_dir/flake.nix"; and test -f "$fleet_dir/fleet.json"
+    set -l repo_args
+    if string match -q "*/nix/fleet/fleet-update" -- "$fleet_cmd"
+        set repo_args --repo "$fleet_dir"
+    end
+    if test (count $argv) -eq 0
+        echo "Fleet setup detected ($fleet_dir) — running: update-all --fast"
+        echo "(Pass --full for a full fleet update, or any update-all flags.)"
+        exec "$fleet_cmd" $repo_args --fast
+    else if test "$argv[1]" = "--full"
+        set -l rest $argv[2..-1]
+        echo "Fleet setup detected ($fleet_dir) — running: update-all"(string join " " -- "" $rest)
+        exec "$fleet_cmd" $repo_args $rest
+    else
+        echo "Fleet setup detected ($fleet_dir) — running: update-all $argv"
+        exec "$fleet_cmd" $repo_args $argv
     end
 end
 

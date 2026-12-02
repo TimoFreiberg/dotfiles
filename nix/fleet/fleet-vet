@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Vet a Nix closure diff (and optional Homebrew outdated list) using an LLM.
+
+Runs `polytoken exec` with the restricted `fleet-vet` facet (web_search and
+web_fetch only; no shell or filesystem tools) in a scratch working directory.
+
+Set FLEET_VET_SMOKE_TEST=1 to instruct the model to report a synthetic test
+finding (verdict=FLAG) to smoke-test the full vetting -> Rex alert pipeline.
+
+Exit codes:
+  0 - PASS (safe to apply)
+  2 - FLAG (hold update and alert user in Rex)
+  1 - Error (API/config/parse failure; caller should treat as held/failed)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+SYSTEM_PROMPT = """You are a security-conscious Nix/macOS release vetting assistant.
+You are given a package closure diff (old -> new versions) from a Nix + Homebrew fleet update.
+Your job is to check for:
+1. Known recent supply-chain attacks, compromised releases, or malicious takeovers affecting any upgraded package (use web search when notable packages change).
+2. Major breaking regressions in critical infrastructure packages (OpenSSH, fish, git, jujutsu, home-manager, 1password-cli, awscli2).
+
+Be pragmatic: routine minor/patch updates with no known incidents should PASS.
+Only FLAG when there is a real supply-chain warning, critical CVE in the *new* version, or a widely reported breaking regression.
+
+Respond ONLY with a JSON object matching this exact schema (no markdown fences):
+{
+  "verdict": "PASS" or "FLAG",
+  "summary": "One concise line (<= 100 chars) summarizing the verdict",
+  "findings": ["Optional list of specific concerns or notable major upgrades"]
+}
+"""
+
+
+def call_polytoken(model: str, script_dir: Path, user_prompt: str) -> str:
+    pt_bin = shutil.which("polytoken") or str(Path.home() / ".nix-profile/bin/polytoken")
+    if not Path(pt_bin).exists():
+        raise RuntimeError(f"polytoken binary not found at {pt_bin}")
+
+    facets_dir = script_dir / "facets"
+    schema_path = script_dir / "vet-schema.json"
+    full_prompt = f"{SYSTEM_PROMPT}\n\n{user_prompt}"
+
+    with tempfile.TemporaryDirectory(prefix="fleet-vet-") as scratch_dir:
+        cmd = [
+            pt_bin,
+            "exec",
+            "--facets-dir",
+            str(facets_dir),
+            "--facet",
+            "fleet-vet",
+            "--model",
+            model,
+            "--max-tool-turns",
+            "8",
+            "--output-schema",
+            str(schema_path),
+            full_prompt,
+        ]
+        proc = subprocess.run(
+            cmd,
+            cwd=scratch_dir,
+            capture_output=True,
+            text=True,
+            timeout=600,
+            check=False,
+        )
+    if proc.returncode != 0:
+        err_tail = (proc.stderr or proc.stdout).strip().splitlines()[-5:]
+        raise RuntimeError(f"polytoken exec exited {proc.returncode}: {' | '.join(err_tail)}")
+    return proc.stdout.strip()
+
+
+def extract_json(raw: str) -> dict:
+    text = raw.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end != -1:
+        text = text[start : end + 1]
+    return json.loads(text)
+
+
+def main() -> int:
+    script_dir = Path(__file__).resolve().parent
+    parser = argparse.ArgumentParser(description="Vet a fleet update closure diff with an LLM.")
+    parser.add_argument("--fleet", required=True, help="Path to fleet.json")
+    parser.add_argument("--diff-file", help="Path to nix store diff-closures output (default: stdin)")
+    parser.add_argument("--brew-file", help="Optional path to brew outdated output")
+    parser.add_argument("--model", help="Override vetting model")
+    args = parser.parse_args()
+
+    fleet = json.loads(Path(args.fleet).read_text(encoding="utf-8"))
+    vet_cfg = fleet.get("vetting", {})
+    model = os.environ.get("VET_MODEL") or args.model or vet_cfg.get("polytokenModel", "hydrogen(medium)")
+
+    if args.diff_file:
+        diff_text = Path(args.diff_file).read_text(encoding="utf-8").strip()
+    else:
+        diff_text = sys.stdin.read().strip()
+
+    brew_text = ""
+    if args.brew_file and Path(args.brew_file).exists():
+        brew_text = Path(args.brew_file).read_text(encoding="utf-8").strip()
+
+    smoke_test = os.environ.get("FLEET_VET_SMOKE_TEST", "").strip() in ("1", "true", "yes")
+
+    if not diff_text and not brew_text and not smoke_test:
+        result = {"verdict": "PASS", "provider": "polytoken", "model": model, "summary": "No package changes to vet", "findings": []}
+        print(json.dumps(result, indent=2))
+        return 0
+
+    user_prompt = f"## Nix Closure Diff\n{diff_text or '(none)'}\n"
+    if brew_text:
+        user_prompt += f"\n## Homebrew Outdated\n{brew_text}\n"
+    if smoke_test:
+        user_prompt += (
+            "\n## SMOKE TEST MODE\n"
+            "FLEET_VET_SMOKE_TEST is active. Do NOT run web searches. Treat this run as an "
+            "end-to-end smoke test and return verdict='FLAG' with a concise summary noting this "
+            "is a smoke test and one finding explaining that the alert pipeline was exercised.\n"
+        )
+
+    try:
+        raw = call_polytoken(model, script_dir, user_prompt)
+        parsed = extract_json(raw)
+    except (RuntimeError, KeyError, json.JSONDecodeError, subprocess.TimeoutExpired) as exc:
+        err = {
+            "verdict": "ERROR",
+            "provider": "polytoken",
+            "model": model,
+            "summary": f"Vetting failed (polytoken/{model}): {exc}",
+            "findings": [],
+        }
+        print(json.dumps(err, indent=2))
+        return 1
+
+    verdict = str(parsed.get("verdict", "FLAG")).upper()
+    result = {
+        "verdict": verdict,
+        "provider": "polytoken",
+        "model": model,
+        "summary": str(parsed.get("summary", "No summary provided")),
+        "findings": parsed.get("findings", []),
+    }
+    print(json.dumps(result, indent=2))
+    return 0 if verdict == "PASS" else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -19,12 +19,20 @@ in {
       default = ../releases.json;
       description = "Optional local release lock file overriding nix/releases.json.";
     };
+    fleetDir = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Optional path to the local fleet repository (directory containing flake.nix and fleet.json).";
+    };
     user.name = lib.mkOption { type = lib.types.str; description = "Jujutsu author name."; };
     user.email = lib.mkOption { type = lib.types.str; description = "Jujutsu author email."; };
   };
 
   config = {
     xdg.enable = true;
+    xdg.configFile = lib.mkIf (cfg.fleetDir != null) {
+      "nix/fleet-dir".text = "${cfg.fleetDir}\n";
+    };
     programs.home-manager.enable = true;
     home.stateVersion = lib.mkDefault "25.05";
     # bin/update holds nixpkgs-unstable on a 24h cooldown while tracking Home Manager master,

@@ -1,0 +1,918 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Shared fleet updater for Nix / Home Manager fleet repositories.
+# Configured per fleet via <fleet-dir>/fleet.json and per machine via
+# ~/.config/nix/fleet-dir (managed by dotfiles.fleetDir), $FLEET_DIR, or --repo.
+#
+# Modes:
+#   fleet-update                     Manual full update (cooldown + switch all reachable hosts)
+#   fleet-update --fast              Fast-lane: bump fastLaneInputs + releases.lock.json, build, switch HM
+#   fleet-update --nightly           Autonomous: cooldown -> build -> diff -> LLM vet -> switch or Rex alert
+#   fleet-update --wake              Send Wake-on-LAN magic packets to configured sleeping hosts first
+#   fleet-update --no-vet            Skip LLM vetting
+#   fleet-update --vet               Force LLM vetting in manual mode
+#   fleet-update --apply-held <dir>  Apply a previously held nightly update
+#   fleet-update --test-rex-alert    Spawn a dry-run Rex OSC 7501 alert block to test the workflow
+#   fleet-update --repo <dir>        Override fleet directory (default: $FLEET_DIR or ~/.config/nix/fleet-dir)
+#   fleet-update -v, --verbose       Show full command output instead of compact change summaries
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+UPDATE_RELEASES_BIN="$(cd -- "$SCRIPT_DIR/.." && pwd -P)/update-releases"
+STATE_ROOT="${XDG_STATE_HOME:-$HOME/.local/state}/fleet-update"
+LOCK_DIR="$STATE_ROOT/lock"
+
+MODE="manual"
+DO_WAKE=0
+DO_VET=""
+APPLY_HELD_DIR=""
+VERBOSE="0"
+REPO_DIR_ARG=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --fast) MODE="fast" ;;
+    --nightly) MODE="nightly" ;;
+    --wake) DO_WAKE=1 ;;
+    --vet) DO_VET="1" ;;
+    --no-vet) DO_VET="0" ;;
+    -v|--verbose) VERBOSE="1" ;;
+    --repo)
+      shift
+      REPO_DIR_ARG="${1:?--repo requires a fleet directory}"
+      ;;
+    --apply-held)
+      shift
+      APPLY_HELD_DIR="${1:?--apply-held requires a state directory}"
+      MODE="apply-held"
+      ;;
+    --test-rex-alert) MODE="test-rex-alert" ;;
+    -h|--help)
+      sed -n '4,18p' "$0"
+      exit 0
+      ;;
+    *)
+      echo "Unknown flag: $1" >&2
+      exit 1
+      ;;
+  esac
+  shift
+done
+
+expand_tilde() {
+  local p="$1"
+  case "$p" in
+    "~") printf '%s' "$HOME" ;;
+    "~/"*) printf '%s/%s' "$HOME" "${p#\~/}" ;;
+    *) printf '%s' "$p" ;;
+  esac
+}
+
+resolve_repo_dir() {
+  local candidate=""
+  if [ -n "$REPO_DIR_ARG" ]; then
+    candidate="$REPO_DIR_ARG"
+  elif [ -n "${FLEET_DIR:-}" ]; then
+    candidate="$FLEET_DIR"
+  elif [ -r "${XDG_CONFIG_HOME:-$HOME/.config}/nix/fleet-dir" ]; then
+    candidate="$(head -n 1 "${XDG_CONFIG_HOME:-$HOME/.config}/nix/fleet-dir" | tr -d '\r\n')"
+  elif [ -f "$SCRIPT_DIR/../fleet.json" ]; then
+    candidate="$SCRIPT_DIR/.."
+  fi
+
+  candidate="$(expand_tilde "$candidate")"
+  if [ -z "$candidate" ] || [ ! -f "$candidate/fleet.json" ] || [ ! -f "$candidate/flake.nix" ]; then
+    echo "fleet-update: could not locate fleet directory (missing fleet.json or flake.nix)." >&2
+    echo "Set dotfiles.fleetDir in your Nix config, export FLEET_DIR, or pass --repo <dir>." >&2
+    exit 1
+  fi
+  (cd -- "$candidate" && pwd -P)
+}
+
+REPO_DIR="$(resolve_repo_dir)"
+GIT_ROOT="$(git -C "$REPO_DIR" rev-parse --show-toplevel)"
+REL_PREFIX="${REPO_DIR#"$GIT_ROOT"/}"
+if [ "$REL_PREFIX" = "$REPO_DIR" ]; then
+  REL_PREFIX=""
+fi
+
+FLEET_JSON="$REPO_DIR/fleet.json"
+CONTROL_PLANE="$(jq -r '.controlPlane // empty' "$FLEET_JSON")"
+if [ -z "$CONTROL_PLANE" ]; then
+  echo "fleet-update: controlPlane is not set in $FLEET_JSON" >&2
+  exit 1
+fi
+
+mkdir -p "$STATE_ROOT"
+
+if [ -z "$DO_VET" ]; then
+  if [ "$MODE" = "nightly" ]; then
+    DO_VET="$(jq -r 'if .vetting.enabled == false then "0" else "1" end' "$FLEET_JSON")"
+  else
+    DO_VET="0"
+  fi
+fi
+
+# ── Single-instance lock (skip for dry-run alert test) ──
+LOCK_HELD=0
+LOCKS_SAVED=0
+LOCKS_COMMITTED=0
+tmp_work=""
+
+restore_locks() {
+  if [ "$LOCKS_SAVED" = "1" ] && [ -n "$tmp_work" ] && [ -f "$tmp_work/orig.flake.lock" ]; then
+    cp "$tmp_work/orig.flake.lock" "$REPO_DIR/flake.lock"
+    [ -f "$tmp_work/orig.releases.lock.json" ] && cp "$tmp_work/orig.releases.lock.json" "$REPO_DIR/releases.lock.json"
+    LOCKS_SAVED=0
+  fi
+}
+
+cleanup() {
+  if [ "$LOCKS_SAVED" = "1" ] && [ "$LOCKS_COMMITTED" = "0" ]; then
+    restore_locks || true
+  fi
+  if [ -n "$tmp_work" ] && [ -d "$tmp_work" ]; then
+    rm -rf "$tmp_work" || true
+  fi
+  if [ "$LOCK_HELD" = "1" ]; then
+    rm -rf "$LOCK_DIR" || true
+  fi
+}
+trap cleanup EXIT
+
+acquire_lock() {
+  if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+    local existing_pid=""
+    [ -f "$LOCK_DIR/pid" ] && existing_pid="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
+    if [ -n "$existing_pid" ] && kill -0 "$existing_pid" 2>/dev/null; then
+      echo "Another fleet-update is already running (PID $existing_pid)." >&2
+      exit 1
+    fi
+    rm -rf "$LOCK_DIR"
+    mkdir "$LOCK_DIR"
+  fi
+  printf '%s\n' "$$" >"$LOCK_DIR/pid"
+  LOCK_HELD=1
+}
+
+rel_path() {
+  if [ -n "$REL_PREFIX" ]; then
+    printf '%s/%s' "$REL_PREFIX" "$1"
+  else
+    printf '%s' "$1"
+  fi
+}
+
+# Load env vars declared in fleet.json (.vetting.envFiles / .vetting.envDefaults) without printing secrets.
+load_vet_env() {
+  local key raw_path resolved val
+  while IFS=$'\t' read -r key raw_path; do
+    [ -n "$key" ] || continue
+    resolved="$(expand_tilde "$raw_path")"
+    if [ -r "$resolved" ]; then
+      val="$(tr -d '\r\n' <"$resolved")"
+      export "$key=$val"
+    fi
+  done < <(jq -r '(.vetting.envFiles // {}) | to_entries[] | "\(.key)\t\(.value)"' "$FLEET_JSON")
+
+  while IFS=$'\t' read -r key val; do
+    [ -n "$key" ] || continue
+    if [ -z "${!key:-}" ]; then
+      export "$key=$val"
+    fi
+  done < <(jq -r '(.vetting.envDefaults // {}) | to_entries[] | "\(.key)\t\(.value)"' "$FLEET_JSON")
+}
+
+# Send a Wake-on-LAN magic packet using Python stdlib (no external wakeonlan binary needed).
+send_wol() {
+  local mac="$1"
+  python3 - "$mac" <<'PY'
+import re, socket, subprocess, sys
+mac = sys.argv[1].replace(":", "").replace("-", "")
+if len(mac) != 12:
+    sys.exit(1)
+targets = {"255.255.255.255"}
+for cmd in (["/sbin/ifconfig"], ["ip", "-4", "addr"]):
+    try:
+        out = subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL)
+        targets.update(re.findall(r"(?:broadcast|brd)\s+(\d+\.\d+\.\d+\.\d+)", out))
+    except Exception:
+        pass
+packet = b"\xff" * 6 + bytes.fromhex(mac) * 16
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    for addr in sorted(targets):
+        for port in (9, 7):
+            try:
+                s.sendto(packet, (addr, port))
+            except OSError:
+                pass
+PY
+}
+
+# If Polytoken replaced a managed symlink with a regular file, sync it back and remove it so HM restores the link.
+repair_polytoken_symlinks() {
+  local f deployed tracked
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    deployed="$HOME/.config/polytoken/$f"
+    tracked="$REPO_DIR/config/polytoken/$f"
+    if [ -f "$tracked" ] && [ -f "$deployed" ] && [ ! -L "$deployed" ]; then
+      echo "  ℹ Restoring replaced symlink for ~/.config/polytoken/$f (copying changes back to $tracked)"
+      cp "$deployed" "$tracked"
+      rm -f "$deployed"
+    fi
+  done < <(jq -r '(.polytokenSymlinks // [])[]' "$FLEET_JSON")
+}
+
+hold_and_alert() {
+  local kind="$1"
+  local summary="$2"
+  local can_apply="$3"
+  local report_body="$4"
+  local diff_path="$5"
+
+  local ts held_dir
+  ts="$(date -u +%Y%m%dT%H%M%SZ)"
+  held_dir="$STATE_ROOT/held-$ts"
+  mkdir -p "$held_dir"
+
+  cp "$REPO_DIR/flake.lock" "$held_dir/flake.lock"
+  [ -f "$REPO_DIR/releases.lock.json" ] && cp "$REPO_DIR/releases.lock.json" "$held_dir/releases.lock.json"
+  [ -n "$diff_path" ] && [ -f "$diff_path" ] && cp "$diff_path" "$held_dir/diff.txt"
+  printf '%s\n' "$report_body" >"$held_dir/report.txt"
+  jq -n --arg k "$kind" --arg s "$summary" --argjson ca "$can_apply" --arg rd "$REPO_DIR" \
+    '{kind: $k, summary: $s, canApply: $ca, repoDir: $rd}' >"$held_dir/meta.json"
+
+  cat >"$held_dir/apply.sh" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+exec "$SCRIPT_DIR/fleet-update" --repo "$REPO_DIR" --apply-held "$held_dir"
+EOF
+  chmod +x "$held_dir/apply.sh"
+
+  restore_locks
+  "$SCRIPT_DIR/fleet-rex-alert" "$held_dir" "$FLEET_JSON" || echo "  ⚠ Could not spawn Rex alert (held at $held_dir)" >&2
+}
+
+fail_step() {
+  local summary="$1"
+  local log_file="$2"
+  local report
+  if [ -n "$log_file" ] && [ -f "$log_file" ]; then
+    report="$(printf '%s\n\nLast 40 lines of log:\n%s\n' "$summary" "$(tail -n 40 "$log_file")")"
+  else
+    report="$summary"
+  fi
+  if [ "$MODE" = "nightly" ]; then
+    hold_and_alert "error" "$summary" "false" "$report" "$log_file"
+  else
+    printf '%s\n' "$report" >&2
+    restore_locks
+  fi
+  exit 1
+}
+
+commit_and_push_fleet() {
+  local msg="$1"
+  local flake_lock releases_lock
+  flake_lock="$(rel_path "flake.lock")"
+  releases_lock="$(rel_path "releases.lock.json")"
+
+  local lock_files=("$flake_lock")
+  [ -f "$REPO_DIR/releases.lock.json" ] && lock_files+=("$releases_lock")
+
+  if [ -z "$(git -C "$GIT_ROOT" status --porcelain -- "${lock_files[@]}")" ]; then
+    LOCKS_COMMITTED=1
+    return 0
+  fi
+
+  if command -v jj >/dev/null 2>&1 && [ -d "$GIT_ROOT/.jj" ]; then
+    (
+      cd "$GIT_ROOT" || exit 1
+      jj git fetch || exit 1
+      origin_id="$(jj log -r 'main@origin' --no-graph -T 'commit_id' 2>/dev/null || true)"
+      if [ -n "$origin_id" ] && [ -z "$(jj log -r "ancestors(@) & $origin_id" --no-graph -T 'commit_id' 2>/dev/null || true)" ]; then
+        echo "Refusing to push: main@origin ($origin_id) is not an ancestor of @ in $GIT_ROOT." >&2
+        exit 1
+      fi
+      jj commit -m "$msg" "${lock_files[@]}" || exit 1
+      jj bookmark set main -r @- || exit 1
+      jj git push --bookmark main || exit 1
+    ) || return 1
+  else
+    git -C "$GIT_ROOT" add "${lock_files[@]}" || return 1
+    git -C "$GIT_ROOT" commit -m "$msg" || return 1
+    git -C "$GIT_ROOT" push origin main || return 1
+  fi
+  LOCKS_COMMITTED=1
+}
+
+eval_remote_hosts() {
+  local log_file="$1"
+  local do_eval
+  do_eval="$(jq -r 'if .policy.evalRemoteHosts == false then "0" else "1" end' "$FLEET_JSON")"
+  [ "$do_eval" = "1" ] || return 0
+
+  local hosts host hm_cfg
+  hosts="$(jq -r '.hosts | to_entries[] | select((.value.local // false) == false and (.value.pullOnly // false) == false and (.value.enabled // true) == true) | .key' "$FLEET_JSON")"
+  for host in $hosts; do
+    hm_cfg="$(jq -r --arg h "$host" '.hosts[$h].hmConfig // empty' "$FLEET_JSON")"
+    [ -n "$hm_cfg" ] || continue
+    nix eval --raw "path:$REPO_DIR#homeConfigurations.$hm_cfg.activationPackage.drvPath" >>"$log_file" 2>&1 || return 1
+    printf '\n' >>"$log_file"
+  done
+}
+
+# Advance nixpkgs using Hydra-cached channels.nixos.org/nixpkgs-unstable revisions with a monotonic cooldown.
+advance_nixpkgs_channel_cooldown() {
+  local cooldown_hours cooldown_secs now_ts history_file channel_rev
+  cooldown_hours="$(jq -r '.policy.nixpkgsCooldownHours // 24' "$FLEET_JSON")"
+  cooldown_secs=$((cooldown_hours * 3600))
+  now_ts="$(date -u +%s)"
+  history_file="$STATE_ROOT/nixpkgs-channel-history.jsonl"
+  touch "$history_file"
+
+  channel_rev="$(curl -fsSL "https://channels.nixos.org/nixpkgs-unstable/git-revision" 2>/dev/null | tr -d '[:space:]' || true)"
+  if [[ "$channel_rev" =~ ^[0-9a-f]{40}$ ]]; then
+    if ! grep -q "\"$channel_rev\"" "$history_file" 2>/dev/null; then
+      jq -cn --argjson ts "$now_ts" --arg rev "$channel_rev" '{ts: $ts, rev: $rev}' >>"$history_file"
+    fi
+  fi
+
+  local candidate_rev=""
+  candidate_rev="$(jq -rs --argjson cutoff $((now_ts - cooldown_secs)) \
+    'map(select(.ts <= $cutoff)) | last | .rev // empty' "$history_file" 2>/dev/null || true)"
+
+  # Bootstrap on first day: if no recorded channel rev is old enough yet, check the channel commit's own timestamp.
+  if [[ ! "$candidate_rev" =~ ^[0-9a-f]{40}$ ]] && [[ "$channel_rev" =~ ^[0-9a-f]{40}$ ]]; then
+    local commit_iso=""
+    if command -v gh >/dev/null 2>&1; then
+      commit_iso="$(gh api "repos/NixOS/nixpkgs/commits/$channel_rev" --jq '.commit.committer.date // empty' 2>/dev/null || true)"
+    fi
+    if [ -z "$commit_iso" ]; then
+      commit_iso="$(curl -fsSL "https://api.github.com/repos/NixOS/nixpkgs/commits/$channel_rev" 2>/dev/null | jq -r '.commit.committer.date // empty' || true)"
+    fi
+    if [ -n "$commit_iso" ]; then
+      local commit_ts
+      commit_ts="$(jq -rn --arg d "$commit_iso" '$d | fromdateiso8601' 2>/dev/null || echo 0)"
+      if [ "$commit_ts" -gt 0 ] && [ $((now_ts - commit_ts)) -ge "$cooldown_secs" ]; then
+        candidate_rev="$channel_rev"
+      fi
+    fi
+  fi
+
+  if [[ ! "$candidate_rev" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "  ℹ No cached nixpkgs-unstable channel revision older than ${cooldown_hours}h yet; keeping current pin"
+    return 0
+  fi
+
+  # Guard against moving nixpkgs backwards relative to the current flake.lock.
+  local current_rev current_mod candidate_iso candidate_ts
+  current_rev="$(jq -r '.nodes.nixpkgs.locked.rev // empty' "$REPO_DIR/flake.lock")"
+  current_mod="$(jq -r '.nodes.nixpkgs.locked.lastModified // 0' "$REPO_DIR/flake.lock")"
+  if [ "$candidate_rev" = "$current_rev" ]; then
+    echo "  ✓ nixpkgs already at cooled channel revision ${candidate_rev:0:7}"
+    return 0
+  fi
+
+  candidate_iso=""
+  if command -v gh >/dev/null 2>&1; then
+    candidate_iso="$(gh api "repos/NixOS/nixpkgs/commits/$candidate_rev" --jq '.commit.committer.date // empty' 2>/dev/null || true)"
+  fi
+  if [ -z "$candidate_iso" ]; then
+    candidate_iso="$(curl -fsSL "https://api.github.com/repos/NixOS/nixpkgs/commits/$candidate_rev" 2>/dev/null | jq -r '.commit.committer.date // empty' || true)"
+  fi
+  candidate_ts="$(jq -rn --arg d "$candidate_iso" 'try ($d | fromdateiso8601) catch 0' 2>/dev/null || echo 0)"
+  if [ "$candidate_ts" -gt 0 ] && [ "$candidate_ts" -le "$current_mod" ]; then
+    echo "  ℹ Cooled channel revision ${candidate_rev:0:7} is not newer than current pin; keeping current pin"
+    return 0
+  fi
+
+  nix flake lock "path:$REPO_DIR" --override-input nixpkgs "github:NixOS/nixpkgs/$candidate_rev"
+}
+
+run_step() {
+  local desc="$1"
+  local log_file="$2"
+  shift 2
+  if [ "$VERBOSE" = "1" ]; then
+    "$@" || fail_step "$desc" ""
+  else
+    if ! "$@" >"$log_file" 2>&1; then
+      fail_step "$desc" "$log_file"
+    fi
+  fi
+}
+
+print_lock_changes() {
+  local flake_changes rel_changes="" changes
+  flake_changes="$(jq -rn \
+    --slurpfile old "$tmp_work/orig.flake.lock" \
+    --slurpfile new "$REPO_DIR/flake.lock" '
+    ($old[0].nodes // {}) as $o |
+    ($new[0].nodes // {}) as $n |
+    ($n | to_entries[] | select(.key != "root" and (.value.locked.rev // "") != "")) |
+    .key as $k |
+    ($o[$k].locked.rev // "") as $or |
+    (.value.locked.rev // "") as $nr |
+    if $or == "" then
+      "+ \($k): \($nr[0:7])"
+    elif $or != $nr then
+      "\($k): \($or[0:7]) → \($nr[0:7])"
+    else empty end
+  ' 2>/dev/null || true)"
+
+  if [ -f "$tmp_work/orig.releases.lock.json" ] && [ -f "$REPO_DIR/releases.lock.json" ]; then
+    rel_changes="$(jq -rn \
+      --slurpfile old "$tmp_work/orig.releases.lock.json" \
+      --slurpfile new "$REPO_DIR/releases.lock.json" '
+      ($old[0] // {}) as $o |
+      ($new[0] // {}) as $n |
+      ($n | to_entries[]) |
+      .key as $k |
+      ($o[$k].version // "") as $ov |
+      (.value.version // "") as $nv |
+      if $ov == "" then
+        "+ \($k): \($nv)"
+      elif $ov != $nv then
+        "\($k): \($ov) → \($nv)"
+      else empty end
+    ' 2>/dev/null || true)"
+  fi
+
+  changes="$(printf '%s\n%s\n' "$flake_changes" "$rel_changes" | sed '/^$/d')"
+  if [ -n "$changes" ]; then
+    echo "Inputs:"
+    printf '%s\n' "$changes" | sed 's/^/  /'
+  else
+    echo "Inputs: (no changes)"
+  fi
+}
+
+diff_hm_generations() {
+  local before="$1" after="$2"
+  if [ -z "$before" ]; then
+    echo "  (initial generation)"
+    return 0
+  fi
+  if [ -z "$after" ] || [ "$before" = "$after" ]; then
+    echo "  (no changes)"
+    return 0
+  fi
+
+  local pkg_diff cfg_diff
+  pkg_diff="$(nix store diff-closures "$before" "$after" 2>/dev/null | grep -Ev '^(hm_|hm-|home-manager-)' || true)"
+  cfg_diff="$(
+    {
+      if [ -d "$before/home-files" ]; then
+        (cd "$before/home-files" && find . -type l | while IFS= read -r f; do printf 'O\t%s\t%s\n' "${f#./}" "$(readlink "$f")"; done)
+      fi
+      if [ -d "$after/home-files" ]; then
+        (cd "$after/home-files" && find . -type l | while IFS= read -r f; do printf 'N\t%s\t%s\n' "${f#./}" "$(readlink "$f")"; done)
+      fi
+    } | awk -F'\t' '
+      function skip(p) {
+        return (p == ".manpath" ||
+                p == ".local/share/fish/home-manager/generated_completions" ||
+                p == "Applications/Home Manager Apps" ||
+                p == "Library/Fonts/.home-manager-fonts-version")
+      }
+      $1 == "O" { if (!skip($2)) old[$2] = $3; next }
+      $1 == "N" { if (!skip($2)) new[$2] = $3; next }
+      END {
+        for (p in new) {
+          if (!(p in old)) print "+ ~/" p
+          else if (old[p] != new[p]) print "~ ~/" p
+        }
+        for (p in old) {
+          if (!(p in new)) print "- ~/" p
+        }
+      }
+    ' | sort
+  )"
+
+  if [ -z "$pkg_diff" ] && [ -z "$cfg_diff" ]; then
+    echo "  (no changes)"
+    return 0
+  fi
+  [ -n "$pkg_diff" ] && printf '%s\n' "$pkg_diff" | sed 's/^/  /'
+  [ -n "$cfg_diff" ] && printf '%s\n' "$cfg_diff" | sed 's/^/  /'
+}
+
+deploy_local_mac() {
+  local host="$1"
+  echo "── $host ──"
+  repair_polytoken_symlinks
+  local before_gen after_gen
+  before_gen="$(home-manager generations | head -n 1 | grep -Eo '/nix/store/[^ ]+' || true)"
+  if [ "$VERBOSE" = "1" ]; then
+    home-manager switch --flake "path:$REPO_DIR#$host"
+  else
+    local switch_log="$tmp_work/local-switch.log"
+    if ! home-manager switch --flake "path:$REPO_DIR#$host" >"$switch_log" 2>&1; then
+      fail_step "$host Home Manager switch failed" "$switch_log"
+    fi
+  fi
+  after_gen="$(home-manager generations | head -n 1 | grep -Eo '/nix/store/[^ ]+' || true)"
+  diff_hm_generations "$before_gen" "$after_gen"
+
+  local do_brew
+  do_brew="$(jq -r --arg h "$host" 'if .hosts[$h].homebrew == false then "0" else "1" end' "$FLEET_JSON")"
+  if [ "$MODE" != "fast" ] && [ "$do_brew" = "1" ] && [ "$(uname -s)" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
+    echo "  Updating Homebrew..."
+    HOMEBREW_NO_AUTO_UPDATE=1 brew upgrade || echo "  ⚠ brew upgrade had errors"
+    brew cleanup || true
+  fi
+}
+
+deploy_remote_hosts() {
+  local hosts repo_url remote_repo_dir subdir pt_symlinks failed_hosts="" failed_log="$tmp_work/remote-failures.log"
+  touch "$failed_log"
+  hosts="$(jq -r '.hosts | to_entries[] | select((.value.local // false) == false and (.value.pullOnly // false) == false and (.value.enabled // true) == true) | .key' "$FLEET_JSON")"
+  repo_url="$(jq -r '.repoUrl // empty' "$FLEET_JSON")"
+  subdir="$(jq -r '.subdir // ""' "$FLEET_JSON")"
+  remote_repo_dir="$(jq -r '.remoteRepoDir // (if (.subdir // "") != "" then "~/mydesk" else "~/nix-hosts" end)' "$FLEET_JSON")"
+  pt_symlinks="$(jq -r '(.polytokenSymlinks // []) | join(",")' "$FLEET_JSON")"
+
+  for host in $hosts; do
+    local kind ssh_host wol_mac hm_cfg nixos_cfg nixos_migrated
+    kind="$(jq -r --arg h "$host" '.hosts[$h].kind' "$FLEET_JSON")"
+    ssh_host="$(jq -r --arg h "$host" '.hosts[$h].sshHost // empty' "$FLEET_JSON")"
+    wol_mac="$(jq -r --arg h "$host" '.hosts[$h].wolMac // empty' "$FLEET_JSON")"
+    hm_cfg="$(jq -r --arg h "$host" '.hosts[$h].hmConfig // empty' "$FLEET_JSON")"
+    nixos_cfg="$(jq -r --arg h "$host" '.hosts[$h].nixosConfig // empty' "$FLEET_JSON")"
+    nixos_migrated="$(jq -r --arg h "$host" '.hosts[$h].nixosMigrated // false' "$FLEET_JSON")"
+
+    [ -n "$ssh_host" ] || continue
+    echo "── $host ──"
+
+    if ! ssh -o ConnectTimeout=5 -o BatchMode=yes "$ssh_host" 'true' 2>/dev/null; then
+      if [ "$DO_WAKE" -eq 1 ] && [ -n "$wol_mac" ]; then
+        echo "  Host asleep; sending Wake-on-LAN ($wol_mac)..."
+        send_wol "$wol_mac" || true
+        local woke=0
+        for _ in $(seq 1 24); do
+          sleep 5
+          if ssh -o ConnectTimeout=3 -o BatchMode=yes "$ssh_host" 'true' 2>/dev/null; then
+            woke=1
+            break
+          fi
+        done
+        if [ "$woke" -eq 0 ]; then
+          echo "  ℹ $host did not wake in time — skipping"
+          continue
+        fi
+      else
+        echo "  ℹ $host is unreachable — skipping"
+        continue
+      fi
+    fi
+
+    if [ "$kind" = "linux-hm" ] || [ "$kind" = "nixos" ]; then
+      local host_log="$tmp_work/remote-$host.log"
+      set +e
+      ssh -o BatchMode=yes "$ssh_host" bash -s -- \
+        "$repo_url" "$remote_repo_dir" "$subdir" "$kind" "$hm_cfg" "$nixos_cfg" "$nixos_migrated" "$MODE" "$VERBOSE" "$pt_symlinks" \
+        >"$host_log" 2>&1 <<'EOF'
+set -euo pipefail
+export PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH"
+repo_url="$1"; remote_repo_dir="$2"; subdir="$3"; kind="$4"; hm_cfg="$5"
+nixos_cfg="$6"; nixos_migrated="$7"; mode="$8"; verbose="$9"; pt_symlinks="${10}"
+
+case "$remote_repo_dir" in
+  "~") repo_dir="$HOME" ;;
+  "~/"*) repo_dir="$HOME/${remote_repo_dir#\~/}" ;;
+  *) repo_dir="$remote_repo_dir" ;;
+esac
+if [ -n "$subdir" ]; then
+  flake_dir="$repo_dir/$subdir"
+else
+  flake_dir="$repo_dir"
+fi
+
+remote_log="$(mktemp)"
+trap 'rm -f "$remote_log"' EXIT
+
+before_gen=""
+if [ -n "$hm_cfg" ] && command -v home-manager >/dev/null 2>&1; then
+  before_gen="$(home-manager generations | head -n 1 | grep -Eo '/nix/store/[^ ]+' || true)"
+fi
+
+do_remote_switch() {
+  if [ ! -d "$repo_dir/.git" ]; then
+    git clone "$repo_url" "$repo_dir"
+  elif command -v jj >/dev/null 2>&1 && [ -d "$repo_dir/.jj" ]; then
+    (
+      cd "$repo_dir"
+      jj git fetch
+      jj bookmark set --allow-backwards main -r main@origin
+      jj new main
+    )
+  else
+    git -C "$repo_dir" fetch --quiet origin main
+    git -C "$repo_dir" checkout -B main origin/main
+  fi
+
+  if [ -d "$HOME/dotfiles/.git" ]; then
+    if command -v jj >/dev/null 2>&1 && [ -d "$HOME/dotfiles/.jj" ]; then
+      (
+        cd "$HOME/dotfiles"
+        jj git fetch
+        jj bookmark set --allow-backwards main -r main@origin
+        jj rebase --branch @ --onto main || true
+      )
+    else
+      git -C "$HOME/dotfiles" fetch --quiet origin main
+      git -C "$HOME/dotfiles" merge --ff-only origin/main || true
+    fi
+  fi
+
+  # Restore any polytoken config symlinks replaced by regular files before HM switch.
+  if [ -n "$pt_symlinks" ]; then
+    IFS=',' read -r -a _pt_files <<<"$pt_symlinks"
+    for f in "${_pt_files[@]}"; do
+      [ -n "$f" ] || continue
+      deployed="$HOME/.config/polytoken/$f"
+      if [ -f "$deployed" ] && [ ! -L "$deployed" ]; then
+        mv "$deployed" "${deployed}.pre-hm-bak"
+      fi
+    done
+  fi
+
+  if [ "$kind" = "nixos" ] && [ "$mode" != "fast" ] && [ "$nixos_migrated" = "true" ] && [ -n "$nixos_cfg" ]; then
+    sudo nixos-rebuild switch --flake "path:$flake_dir#$nixos_cfg"
+  fi
+
+  if [ -n "$hm_cfg" ]; then
+    home-manager switch --flake "path:$flake_dir#$hm_cfg"
+  fi
+}
+
+if [ "$verbose" = "1" ]; then
+  do_remote_switch
+else
+  if ! do_remote_switch >"$remote_log" 2>&1; then
+    cat "$remote_log" >&2
+    exit 1
+  fi
+fi
+
+if [ -n "$hm_cfg" ]; then
+  after_gen="$(home-manager generations | head -n 1 | grep -Eo '/nix/store/[^ ]+' || true)"
+  if [ -z "$before_gen" ]; then
+    echo "  (initial generation)"
+  elif [ -z "$after_gen" ] || [ "$before_gen" = "$after_gen" ]; then
+    echo "  (no changes)"
+  else
+    pkg_diff="$(nix store diff-closures "$before_gen" "$after_gen" 2>/dev/null | grep -Ev '^(hm_|hm-|home-manager-)' || true)"
+    cfg_diff="$(
+      {
+        if [ -d "$before_gen/home-files" ]; then
+          (cd "$before_gen/home-files" && find . -type l | while IFS= read -r f; do printf 'O\t%s\t%s\n' "${f#./}" "$(readlink "$f")"; done)
+        fi
+        if [ -d "$after_gen/home-files" ]; then
+          (cd "$after_gen/home-files" && find . -type l | while IFS= read -r f; do printf 'N\t%s\t%s\n' "${f#./}" "$(readlink "$f")"; done)
+        fi
+      } | awk -F'\t' '
+        function skip(p) {
+          return (p == ".manpath" ||
+                  p == ".local/share/fish/home-manager/generated_completions" ||
+                  p == "Applications/Home Manager Apps" ||
+                  p == "Library/Fonts/.home-manager-fonts-version")
+        }
+        $1 == "O" { if (!skip($2)) old[$2] = $3; next }
+        $1 == "N" { if (!skip($2)) new[$2] = $3; next }
+        END {
+          for (p in new) {
+            if (!(p in old)) print "+ ~/" p
+            else if (old[p] != new[p]) print "~ ~/" p
+          }
+          for (p in old) {
+            if (!(p in new)) print "- ~/" p
+          }
+        }
+      ' | sort
+    )"
+    if [ -z "$pkg_diff" ] && [ -z "$cfg_diff" ]; then
+      echo "  (no changes)"
+    else
+      [ -n "$pkg_diff" ] && printf '%s\n' "$pkg_diff" | sed 's/^/  /'
+      [ -n "$cfg_diff" ] && printf '%s\n' "$cfg_diff" | sed 's/^/  /'
+    fi
+  fi
+fi
+EOF
+      local rc=$?
+      set -e
+      if [ "$rc" -ne 0 ]; then
+        echo "  ⚠ Remote deploy failed for $host (exit $rc)" >&2
+        tail -n 40 "$host_log" >&2
+        failed_hosts="${failed_hosts:+$failed_hosts, }$host"
+        {
+          echo "=== $host (exit $rc) ==="
+          tail -n 40 "$host_log"
+          echo ""
+        } >>"$failed_log"
+      else
+        cat "$host_log"
+      fi
+    elif [ "$kind" = "debian-ssh" ] && [ "$MODE" != "fast" ]; then
+      if ! ssh -o BatchMode=yes "$ssh_host" 'sudo apt-get update && sudo apt-get upgrade -y'; then
+        echo "  ⚠ apt update failed on $host" >&2
+      fi
+    fi
+  done
+
+  if [ -n "$failed_hosts" ]; then
+    if [ "$MODE" = "nightly" ]; then
+      local report
+      report="$(printf 'Remote deploy failed for: %s\n\n%s\n' "$failed_hosts" "$(cat "$failed_log")")"
+      hold_and_alert "error" "Remote deploy failed: $failed_hosts" "false" "$report" "$failed_log"
+    fi
+    return 1
+  fi
+}
+
+# ── Test Rex alert mode ──
+if [ "$MODE" = "test-rex-alert" ]; then
+  ts="$(date -u +%Y%m%dT%H%M%SZ)"
+  held_dir="$STATE_ROOT/test-$ts"
+  mkdir -p "$held_dir"
+  cat >"$held_dir/diff.txt" <<'EOF'
+example-pkg: 1.2.3 -> 1.2.4, +12.3 KiB
+openssl: 3.4.0 -> 3.4.1, +4.1 KiB
+EOF
+  cat >"$held_dir/report.txt" <<'EOF'
+Verdict: FLAG (dry-run test)
+Summary: Test alert — verify OSC 7501 badge & interactive prompt in Rex
+
+Findings:
+  - This is a synthetic dry-run alert from `fleet-update --test-rex-alert`.
+  - No flake.lock or system state was modified.
+EOF
+  jq -n --arg s "Dry-run test alert from fleet-update" --arg rd "$REPO_DIR" \
+    '{kind: "flagged", summary: $s, canApply: false, repoDir: $rd}' >"$held_dir/meta.json"
+  "$SCRIPT_DIR/fleet-rex-alert" "$held_dir" "$FLEET_JSON"
+  echo "Spawned test alert in Rex session '$(jq -r '.vetting.rexSession // "fleet-update"' "$FLEET_JSON")'."
+  exit 0
+fi
+
+acquire_lock
+tmp_work="$(mktemp -d)"
+
+save_locks() {
+  cp "$REPO_DIR/flake.lock" "$tmp_work/orig.flake.lock"
+  [ -f "$REPO_DIR/releases.lock.json" ] && cp "$REPO_DIR/releases.lock.json" "$tmp_work/orig.releases.lock.json"
+  LOCKS_SAVED=1
+}
+
+read_input_list() {
+  local jq_expr="$1"
+  local _item
+  INPUT_LIST=()
+  while IFS= read -r _item; do
+    [ -n "$_item" ] && INPUT_LIST+=("$_item")
+  done < <(jq -r "$jq_expr" "$FLEET_JSON")
+}
+
+# ── Apply a previously held update (invoked by fleet-rex-review [a]pply) ──
+if [ "$MODE" = "apply-held" ]; then
+  save_locks
+  cur_mod="$(jq -r '.nodes.nixpkgs.locked.lastModified // 0' "$REPO_DIR/flake.lock")"
+  held_mod="$(jq -r '.nodes.nixpkgs.locked.lastModified // 0' "$APPLY_HELD_DIR/flake.lock")"
+  if [ "$held_mod" -lt "$cur_mod" ]; then
+    echo "Refusing to apply held update: its nixpkgs pin is older than current flake.lock." >&2
+    exit 1
+  fi
+  cp "$APPLY_HELD_DIR/flake.lock" "$REPO_DIR/flake.lock"
+  [ -f "$APPLY_HELD_DIR/releases.lock.json" ] && cp "$APPLY_HELD_DIR/releases.lock.json" "$REPO_DIR/releases.lock.json"
+  run_step "$CONTROL_PLANE Home Manager build failed" "$tmp_work/build.log" \
+    nix build "path:$REPO_DIR#homeConfigurations.$CONTROL_PLANE.activationPackage" --no-link
+  if ! eval_remote_hosts "$tmp_work/eval.log"; then
+    fail_step "Remote host evaluation failed" "$tmp_work/eval.log"
+  fi
+  run_step "Failed to commit/push fleet lock update" "$tmp_work/push.log" \
+    commit_and_push_fleet "Apply operator-approved fleet update"
+  deploy_local_mac "$CONTROL_PLANE"
+  deploy_remote_hosts
+  exit 0
+fi
+
+# ── Fast-lane mode ──
+if [ "$MODE" = "fast" ]; then
+  echo "=== Fleet Fast-Lane Update ==="
+  save_locks
+  fast_releases="$(jq -r 'if .policy.fastLaneReleases == false then "0" else "1" end' "$FLEET_JSON")"
+  if [ "$fast_releases" = "1" ] && [ -f "$REPO_DIR/releases.lock.json" ]; then
+    run_step "update-releases failed" "$tmp_work/releases.log" \
+      "$UPDATE_RELEASES_BIN" "$REPO_DIR/releases.lock.json"
+  fi
+  read_input_list '(.policy.fastLaneInputs // ["dotfiles"])[]'
+  if [ "${#INPUT_LIST[@]}" -gt 0 ]; then
+    run_step "nix flake update failed" "$tmp_work/flake-update.log" \
+      nix flake update "${INPUT_LIST[@]}" --flake "path:$REPO_DIR"
+  fi
+  print_lock_changes
+  run_step "$CONTROL_PLANE Home Manager build failed" "$tmp_work/build.log" \
+    nix build "path:$REPO_DIR#homeConfigurations.$CONTROL_PLANE.activationPackage" --no-link
+  if ! eval_remote_hosts "$tmp_work/eval.log"; then
+    fail_step "Remote host evaluation failed" "$tmp_work/eval.log"
+  fi
+  run_step "Failed to commit/push fleet lock update" "$tmp_work/push.log" \
+    commit_and_push_fleet "Fast-lane fleet update"
+  deploy_local_mac "$CONTROL_PLANE"
+  deploy_remote_hosts
+  exit 0
+fi
+
+# ── Full / Nightly mode ──
+echo "=== Fleet Update ($MODE) ==="
+save_locks
+
+# 1. Refresh release pins + non-nixpkgs inputs
+step_log="$tmp_work/step.log"
+if [ -f "$REPO_DIR/releases.lock.json" ]; then
+  if ! "$UPDATE_RELEASES_BIN" "$REPO_DIR/releases.lock.json" >"$step_log" 2>&1; then
+    fail_step "update-releases failed" "$step_log"
+  fi
+fi
+read_input_list '(.policy.fullInputs // ["dotfiles", "home-manager"])[]'
+if [ "${#INPUT_LIST[@]}" -gt 0 ]; then
+  if ! nix flake update "${INPUT_LIST[@]}" --flake "path:$REPO_DIR" >"$step_log" 2>&1; then
+    fail_step "nix flake update failed" "$step_log"
+  fi
+fi
+
+# 2. Advance nixpkgs via cached channel revisions with cooldown
+if ! advance_nixpkgs_channel_cooldown >"$step_log" 2>&1; then
+  fail_step "nixpkgs cooldown lock failed" "$step_log"
+fi
+[ "$VERBOSE" = "1" ] && cat "$step_log"
+print_lock_changes
+
+# 3. Build candidate control-plane generation WITHOUT switching, and eval remote hosts
+before_gen="$(home-manager generations | head -n 1 | grep -Eo '/nix/store/[^ ]+' || true)"
+build_log="$tmp_work/build.log"
+if ! nix build "path:$REPO_DIR#homeConfigurations.$CONTROL_PLANE.activationPackage" -o "$tmp_work/result" >"$build_log" 2>&1; then
+  fail_step "$CONTROL_PLANE Home Manager build failed" "$build_log"
+fi
+if ! eval_remote_hosts "$build_log"; then
+  fail_step "Remote host evaluation failed" "$build_log"
+fi
+
+# 4. Compute closure diff + brew outdated (update brew index first so vetted == upgraded)
+diff_file="$tmp_work/diff.txt"
+if [ -n "$before_gen" ]; then
+  nix store diff-closures "$before_gen" "$tmp_work/result" >"$diff_file" 2>&1 || true
+else
+  touch "$diff_file"
+fi
+
+brew_file="$tmp_work/brew.txt"
+if [ "$(uname -s)" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
+  brew update >/dev/null 2>&1 || true
+  brew outdated --verbose >"$brew_file" 2>/dev/null || true
+else
+  touch "$brew_file"
+fi
+
+# 5. Optional LLM vetting
+if [ "$DO_VET" = "1" ]; then
+  echo "  Running LLM vetting..."
+  load_vet_env
+  vet_out="$tmp_work/vet.json"
+  vet_err="$tmp_work/vet.err"
+  set +e
+  "$SCRIPT_DIR/fleet-vet" --fleet "$FLEET_JSON" --diff-file "$diff_file" --brew-file "$brew_file" >"$vet_out" 2>"$vet_err"
+  vet_rc=$?
+  set -e
+
+  if [ "$vet_rc" -ne 0 ]; then
+    verdict="$(jq -r '.verdict // "FLAG"' "$vet_out" 2>/dev/null || echo "FLAG")"
+    summary="$(jq -r '.summary // "Update flagged by LLM vetting"' "$vet_out" 2>/dev/null || echo "Update flagged by LLM vetting")"
+    findings="$(jq -r '.findings[]? | "  - " + .' "$vet_out" 2>/dev/null || true)"
+    err_section=""
+    if [ -s "$vet_err" ]; then
+      err_section="$(printf '\nVetter stderr:\n%s\n' "$(tail -n 30 "$vet_err")")"
+    fi
+    report="$(printf 'Verdict: %s\nSummary: %s\n\nFindings:\n%s%s\n\nNix closure diff:\n%s\n' \
+      "$verdict" "$summary" "${findings:-  (see vet output)}" "$err_section" "$(cat "$diff_file")")"
+    if [ "$vet_rc" -eq 2 ]; then
+      hold_and_alert "flagged" "$summary" "true" "$report" "$diff_file"
+    else
+      hold_and_alert "error" "$summary" "true" "$report" "$diff_file"
+    fi
+    exit "$vet_rc"
+  fi
+  echo "  ✓ Vetting passed: $(jq -r '.summary // "OK"' "$vet_out")"
+fi
+
+# 6. Commit, push, and deploy!
+push_log="$tmp_work/push.log"
+if ! commit_and_push_fleet "Fleet update ($MODE)" >"$push_log" 2>&1; then
+  fail_step "Failed to commit/push fleet lock update" "$push_log"
+fi
+deploy_local_mac "$CONTROL_PLANE"
+deploy_remote_hosts
+echo "=== Fleet update complete ==="

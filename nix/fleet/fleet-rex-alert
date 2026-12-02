@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Spawns a persistent Rex terminal block on the local Rex server
+# to surface a flagged or failed nightly fleet update via OSC 7501.
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+
+state_dir="${1:?usage: fleet-rex-alert <state-dir> [fleet.json]}"
+fleet_json="${2:-}"
+if [ -z "$fleet_json" ] && [ -f "$state_dir/meta.json" ]; then
+  repo_dir="$(jq -r '.repoDir // empty' "$state_dir/meta.json" 2>/dev/null || true)"
+  [ -n "$repo_dir" ] && fleet_json="$repo_dir/fleet.json"
+fi
+
+rex_session="fleet-update"
+if [ -n "$fleet_json" ] && [ -f "$fleet_json" ]; then
+  rex_session="$(jq -r '.vetting.rexSession // "fleet-update"' "$fleet_json")"
+fi
+
+rex_app_bin="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+if [ -n "${REX_BIN:-}" ]; then
+  rex_bin="$REX_BIN"
+elif command -v rex >/dev/null 2>&1; then
+  rex_bin="$(command -v rex)"
+elif [ -x "$rex_app_bin" ]; then
+  rex_bin="$rex_app_bin"
+else
+  rex_bin="$HOME/.local/bin/rex"
+fi
+
+if [ ! -x "$rex_bin" ]; then
+  echo "fleet-rex-alert: rex binary not found at $rex_bin" >&2
+  exit 1
+fi
+
+# If the dedicated session exists, add a window without stealing focus;
+# otherwise create the session running the review command directly.
+if "$rex_bin" ls --json 2>/dev/null | jq -e --arg s "$rex_session" '(.sessions // .) | .[]? | select(.label == $s or .id == $s)' >/dev/null 2>&1; then
+  "$rex_bin" run \
+    -s "$rex_session" \
+    --keep-open \
+    --focus=false \
+    --label "nightly-update" \
+    --shell=none \
+    -- "$SCRIPT_DIR/fleet-rex-review" "$state_dir"
+else
+  "$rex_bin" new "$rex_session" \
+    --window "nightly-update" \
+    --keep-open \
+    --shell=none \
+    -- "$SCRIPT_DIR/fleet-rex-review" "$state_dir"
+fi

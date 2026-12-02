@@ -5,80 +5,96 @@ This repository can be consumed in two ways:
 1. **Standalone** — a single machine with an untracked flake at `~/.config/nix/local/flake.nix` (see `README.md`).
 2. **Fleet** — a separate (typically private) flake repository that manages multiple machines (for example, a personal fleet or a work fleet) and imports `dotfiles.homeManagerModules.default`.
 
-Keeping host inventories, private inputs, and machine-specific settings in a separate fleet repository lets this public `dotfiles` repo stay portable and free of private details while sharing the same Home Manager modules, packages, and release-pinning tooling.
+Keeping host inventories, private inputs, and machine-specific settings in a separate fleet repository lets this public `dotfiles` repo stay portable and free of private details while sharing the same Home Manager modules, packages, release-pinning tooling, and fleet updater scripts (`nix/fleet/`).
 
 ## Directory layout
 
-A fleet repository follows this layout (either at the repo root or in a subdirectory such as `<repo>/nix-hosts/`):
+A fleet repository only needs its configuration and lock files (either at the repo root or in a subdirectory such as `<repo>/nix-hosts/`):
 
 ```text
 <fleet-dir>/
 ├── flake.nix            # Imports dotfiles.homeManagerModules.default
 ├── flake.lock           # Shared lock across all hosts in the fleet
-├── fleet.json           # Host inventory and update policy (control plane, hosts, cooldown, vetting)
+├── fleet.json           # Host inventory, input lists, and update/vetting policy
 ├── releases.lock.json   # Pinned GitHub release versions (updated via dotfiles/nix/update-releases)
 ├── hosts/<host>/        # Per-host Home Manager / NixOS modules
-├── modules/             # Fleet-wide modules (adds <fleet-dir>/bin to home.sessionPath)
-└── bin/
-    ├── fleet-update     # Fleet updater implementation
-    └── update-all       # Symlink -> fleet-update (entry point on PATH)
+└── modules/             # Fleet-wide modules (sets dotfiles.fleetDir and dotfiles.releasesLockFile)
+```
+
+The shared fleet plumbing lives in `dotfiles`:
+
+```text
+dotfiles/
+├── bin/
+│   ├── fleet-update     # Symlink -> ../nix/fleet/fleet-update
+│   └── update-all       # Symlink -> ../nix/fleet/fleet-update
+└── nix/fleet/
+    ├── fleet-update     # Fleet updater driven by <fleet-dir>/fleet.json
+    ├── fleet-vet        # LLM closure vetter (polytoken exec)
+    ├── fleet-rex-alert  # Rex OSC 7501 alert spawner
+    ├── fleet-rex-review # Interactive review prompt in Rex
+    ├── vet-schema.json
+    └── facets/fleet-vet.md
 ```
 
 ## Wiring `dotfiles` in a fleet flake
 
-In `<fleet-dir>/flake.nix`, import `dotfiles` and pass its module to each host's Home Manager configuration, pointing `dotfiles.releasesLockFile` at the fleet's `releases.lock.json`:
+In `<fleet-dir>/flake.nix`, import `dotfiles` and pass its module to each host's Home Manager configuration, pointing `dotfiles.releasesLockFile` and `dotfiles.fleetDir` at the fleet repo:
 
 ```nix
 {
-  inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
-    home-manager = {
-      url = "github:nix-community/home-manager";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-    dotfiles = {
-      url = "github:TimoFreiberg/dotfiles/main";
-      inputs.nixpkgs.follows = "nixpkgs";
-      inputs.home-manager.follows = "home-manager";
-    };
-  };
-
-  outputs = { nixpkgs, home-manager, dotfiles, ... }: {
-    # Each host imports dotfiles.homeManagerModules.default plus a fleet module that sets:
-    #   dotfiles.releasesLockFile = ./releases.lock.json;
-    #   home.sessionPath = [ "${fleetDir}/bin" ];
-  };
+  # In a shared fleet Home Manager module:
+  dotfiles.releasesLockFile = ../../releases.lock.json;
+  dotfiles.fleetDir = "${config.home.homeDirectory}/nix-hosts";
 }
 ```
 
-Refresh release pins into the fleet repo with the shared updater from `dotfiles`:
+Setting `dotfiles.fleetDir` writes `~/.config/nix/fleet-dir`, which tells `update`, `update-all`, and `fleet-update` which fleet repository this machine belongs to (can also be overridden via `$FLEET_DIR` or `--repo <dir>`).
 
-```sh
-"$HOME/dotfiles/nix/update-releases" "<fleet-dir>/releases.lock.json"
+## `fleet.json` schema
+
+```json
+{
+  "controlPlane": "work-mac",
+  "repoUrl": "git@github.com:org/repo.git",
+  "remoteRepoDir": "~/mydesk",
+  "subdir": "nix-hosts",
+  "policy": {
+    "nixpkgsCooldownHours": 24,
+    "fastLaneInputs": ["dotfiles"],
+    "fullInputs": ["dotfiles", "home-manager"],
+    "fastLaneReleases": true,
+    "evalRemoteHosts": true
+  },
+  "polytokenSymlinks": ["config.yaml", "permissions.local.yaml"],
+  "vetting": {
+    "enabled": true,
+    "provider": "polytoken",
+    "polytokenModel": "hydrogen(medium)",
+    "rexSession": "fleet-update",
+    "envFiles": { "EXAMPLE_KEY": "~/.local/state/example/api-key" },
+    "envDefaults": { "OPTIONAL_KEY": "unused" }
+  },
+  "hosts": {
+    "work-mac": { "kind": "darwin-hm", "local": true, "hmConfig": "work-mac" },
+    "devbox": { "kind": "linux-hm", "sshHost": "devbox", "hmConfig": "devbox" }
+  }
+}
 ```
 
-## Updater contract (`update-all`)
-
-Fleet repositories expose `<fleet-dir>/bin/update-all` (typically a symlink to `fleet-update`) on `PATH` via `home.sessionPath`, supporting at minimum:
+## Updater commands (`update-all` / `fleet-update`)
 
 - `update-all` — full manual update (24h `nixpkgs` cooldown, Home Manager + Homebrew on macOS, and deployment to reachable remote hosts).
-- `update-all --fast` — fast-lane update: bumps `dotfiles`, `releases.lock.json`, and any fleet-local fast inputs, builds, commits/pushes lock updates, and switches Home Manager without waiting on a full `nixpkgs` / Homebrew pass.
-- `update-all --nightly` *(optional)* — scheduled autonomous run that builds candidates, vets the closure diff, and either switches or holds for interactive review.
+- `update-all --fast` — fast-lane update: bumps `policy.fastLaneInputs` + `releases.lock.json`, builds, commits/pushes lock updates, and switches Home Manager.
+- `update-all --nightly` — scheduled autonomous run that builds candidates, vets the closure diff, and either switches or holds for interactive review in Rex.
+- `update-all -v` / `--verbose` — stream full command output instead of compact per-change summaries.
 
 ## Integration with `bin/update`
 
-`~/dotfiles/bin/update` detects whether the current machine is fleet-managed before running the standalone `~/.config/nix/local` workflow.
-
-Detection checks two things:
-1. `update-all` is on `PATH`.
-2. Resolving `update-all` (following symlinks) lands in `<fleet-dir>/bin/` where both `<fleet-dir>/flake.nix` and `<fleet-dir>/fleet.json` exist.
-
-When a fleet setup is detected, `bin/update` delegates to `update-all`:
+`~/dotfiles/bin/update` checks `$FLEET_DIR`, `~/.config/nix/fleet-dir` (from `dotfiles.fleetDir`), and (for backwards compatibility) `update-all` on `PATH`. When a fleet setup is detected, it delegates to `fleet-update`:
 
 | Invocation | Runs | Why |
 |------------|------|-----|
-| `update` | `update-all --fast` | Full updates typically run on a nightly schedule; interactive runs usually want a quick `dotfiles` + release-pin switch. |
+| `update` | `update-all --fast` | Full updates typically run on a nightly schedule; interactive runs usually want a quick fast-lane switch. |
 | `update --full [args...]` | `update-all [args...]` | Opt in to a full manual fleet update. |
-| `update <args...>` | `update-all <args...>` | Forwards fleet-specific flags (`--wake`, `--nightly`, `--no-vet`, `--help`, etc.) directly. |
-
-When no fleet setup is detected, `bin/update` falls back to the standalone `~/.config/nix/local/flake.nix` workflow and exits early with a clear error if that flake does not exist.
+| `update <args...>` | `update-all <args...>` | Forwards fleet-specific flags (`--wake`, `--nightly`, `--no-vet`, `-v`, `--help`, etc.) directly. |

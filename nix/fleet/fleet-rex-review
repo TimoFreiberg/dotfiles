@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Runs INSIDE a Rex terminal block spawned by fleet-rex-alert.
+# Emits OSC 7501 program status so every connected Rex client shows an
+# attention/blocked badge until the operator resolves the held update.
+
+state_dir="${1:?usage: fleet-rex-review <state-dir>}"
+meta_file="$state_dir/meta.json"
+report_file="$state_dir/report.txt"
+diff_file="$state_dir/diff.txt"
+apply_script="$state_dir/apply.sh"
+
+osc7501() {
+  local state="$1"
+  local kind_field="$2"
+  local title="$3"
+  local msg="$4"
+  local title_b64 msg_b64
+  title_b64="$(printf '%s' "$title" | base64 | tr -d '\n')"
+  msg_b64="$(printf '%s' "$msg" | base64 | tr -d '\n')"
+  if [ -n "$kind_field" ]; then
+    printf '\033]7501;state=%s:kind=%s:app=fleet-update:title=%s:msg=%s\033\134' \
+      "$state" "$kind_field" "$title_b64" "$msg_b64"
+  else
+    printf '\033]7501;state=%s:app=fleet-update:title=%s:msg=%s\033\134' \
+      "$state" "$title_b64" "$msg_b64"
+  fi
+}
+
+kind="$(jq -r '.kind // "flagged"' "$meta_file" 2>/dev/null || echo "flagged")"
+summary="$(jq -r '.summary // "Nightly fleet update needs attention"' "$meta_file" 2>/dev/null || echo "Nightly fleet update needs attention")"
+can_apply="$(jq -r '.canApply // false' "$meta_file" 2>/dev/null || echo "false")"
+repo_dir="$(jq -r '.repoDir // empty' "$meta_file" 2>/dev/null || true)"
+[ -n "$repo_dir" ] || repo_dir="$HOME"
+
+clear || true
+echo "================================================================"
+echo "  Fleet Nightly Update — Attention Required ($kind)"
+echo "================================================================"
+echo ""
+if [ -f "$report_file" ]; then
+  cat "$report_file"
+else
+  echo "Summary: $summary"
+fi
+echo ""
+
+if [ "$kind" = "error" ]; then
+  osc7501 "error" "" "Fleet update failed" "$summary"
+else
+  osc7501 "blocked" "permission" "Fleet update flagged" "$summary"
+fi
+
+while true; do
+  echo "────────────────────────────────────────────────────────────────"
+  if [ "$can_apply" = "true" ] && [ -x "$apply_script" ]; then
+    printf "Action: [a]pply anyway  [d]iscard  [v]iew full diff  [s]hell > "
+  else
+    printf "Action: [d]iscard  [v]iew full diff  [s]hell > "
+  fi
+  if ! read -r choice; then
+    echo ""
+    echo "Input closed; keeping held update at $state_dir."
+    exit 0
+  fi
+  case "$choice" in
+    a|A)
+      if [ "$can_apply" = "true" ] && [ -x "$apply_script" ]; then
+        osc7501 "working" "" "Applying fleet update" "Applying approved fleet update..."
+        echo ""
+        if "$apply_script"; then
+          osc7501 "done" "" "Fleet update applied" "Update applied"
+          rm -rf "$state_dir"
+          echo "Done. Press Enter to close."
+          read -r _ || true
+          exit 0
+        else
+          osc7501 "error" "" "Fleet apply failed" "Apply failed — check output"
+          echo "Apply failed! Staying open so you can inspect."
+        fi
+      fi
+      ;;
+    v|V)
+      if [ -f "$diff_file" ]; then
+        "${PAGER:-less}" "$diff_file"
+      else
+        echo "No diff file recorded."
+      fi
+      ;;
+    s|S)
+      echo "Opening subshell in $repo_dir (exit to return to review prompt)..."
+      (cd "$repo_dir" && "${SHELL:-/bin/sh}")
+      ;;
+    d|D)
+      osc7501 "done" "" "Fleet update discarded" "Held update discarded"
+      rm -rf "$state_dir"
+      echo "Discarded held update."
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $choice"
+      ;;
+  esac
+done
