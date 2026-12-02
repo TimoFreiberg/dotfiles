@@ -1,3 +1,7 @@
+-- Map Shift+Enter to Alt+Enter so Polytoken inserts a newline even when
+-- polytoken-wrap's Herdr callback env suppresses kitty keyboard enhancement.
+rex.bind("shift+enter", "pane.send_key", { key = "alt+enter" })
+
 -- Rex configuration: trust Polytoken resume commands reported via OSC 7577.
 -- Uses polytoken-wrap with underscore-encoded session IDs because rex.match.id
 -- currently allows only [A-Za-z0-9_], not hyphens.
