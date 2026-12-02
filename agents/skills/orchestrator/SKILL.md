@@ -12,7 +12,8 @@ report a follow-up session can act on without this transcript.
 ## Inputs
 
 Read the approved plan once and extract the review level (from its opening
-"Execute with …" line). Also extract the acceptance criteria, stated
+"Execute with …" line) and any requested review artifacts (its
+"Review artifacts:" line). Also extract the acceptance criteria, stated
 priorities, non-goals, and approved deferrals, and pass them into relevant
 implementer and reviewer handoffs. If no level is recorded, choose one and
 state it with a one-line reason in your first message.
@@ -110,7 +111,21 @@ Once cleanup is complete or deferred, run @skill:prose on
 sequence, squash edits into the commits they change and re-verify each
 affected commit. Record the final commit ID after this step.
 
-## 6. Report
+## 6. Review artifacts
+
+Skip if the plan requests none. Generate and publish them only under the same
+condition as Cleanup; otherwise defer them and report why. Load `lavish`, make
+sure a hub is running for `<final>` (`--base <base>`), and use `<base>..<final>`
+with the plan as stated intent:
+
+- **Review brief:** load `review-brief` and run it on `<base>..<final>`,
+  passing only the range and plan path to its subagents so they stay
+  independent.
+- **PR description draft:** draft a Markdown PR description via @skill:prose
+  from `<base>..<final>` and the plan, write it outside the repo, and publish
+  it via `lavish`.
+
+## 7. Report
 
 Final message, omitting empty sections:
 
@@ -125,12 +140,13 @@ Final message, omitting empty sections:
 5. **Verification:** lasting tests and one-off checks for each acceptance
    criterion, with commands and results. Name any unverified criterion,
    temporary tests or artifacts removed, and cleanup deferred with the reason.
-6. **Rebuttals:** each with one-line evidence, so the operator can overrule.
-7. **Unresolved findings**, as a block pasteable into a fresh session: plan
+6. **Review artifacts:** hub URL and artifact paths (or why deferred).
+7. **Rebuttals:** each with one-line evidence, so the operator can overrule.
+8. **Unresolved findings**, as a block pasteable into a fresh session: plan
    path, final and base commit IDs, review level, any blocked decision and
    remaining scope, then per finding its id,
    severity, location, why unresolved, what to do, and evidence.
-8. **Follow-up opportunities:** include only incidental out-of-scope issues
+9. **Follow-up opportunities:** include only incidental out-of-scope issues
    reported by implementers or reviewers. Do not search for, investigate, or fix
    them. Write each as a short, quoted, TODO-ready paragraph with what, where
    (`file:line` or symbol), and evidence. Do not create a note.

@@ -19,7 +19,11 @@ which does not mean minimizing diff size. For meaningful changes, state the
 invariants and an independently reviewable commit sequence. If the project's
 `AGENTS.md` says "no human code review", skip review-oriented staging and
 human code-review artifacts while keeping planning, tests, correctness review,
-and product/architecture artifacts. Carry any stated priorities into the plan
+and product/architecture artifacts. Otherwise, ask whether the work is headed
+for human review or a PR and which review artifacts to generate at the
+end—suggesting `review-brief` and a Markdown PR description draft in the
+hub—and record the choice as a "Review artifacts:" line (`none` if declined).
+Carry any stated priorities into the plan
 so implementers and reviewers preserve them. Ask when competing priorities
 would materially change the approach.
 
