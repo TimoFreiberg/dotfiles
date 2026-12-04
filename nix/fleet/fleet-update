@@ -503,8 +503,13 @@ diff_hm_generations() {
     echo "  (no changes)"
     return 0
   fi
-  [ -n "$pkg_diff" ] && printf '%s\n' "$pkg_diff" | sed 's/^/  /'
-  [ -n "$cfg_diff" ] && printf '%s\n' "$cfg_diff" | sed 's/^/  /'
+  if [ -n "$pkg_diff" ]; then
+    printf '%s\n' "$pkg_diff" | sed 's/^/  /'
+  fi
+  if [ -n "$cfg_diff" ]; then
+    printf '%s\n' "$cfg_diff" | sed 's/^/  /'
+  fi
+  return 0
 }
 
 deploy_local_mac() {
