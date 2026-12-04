@@ -24,6 +24,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+DEFAULT_MAX_TOOL_TURNS = 100
+
 SYSTEM_PROMPT = """You are a security-conscious Nix/macOS release vetting assistant.
 You are given a package closure diff (old -> new versions) from a Nix + Homebrew fleet update.
 Your job is to check for:
@@ -32,6 +34,7 @@ Your job is to check for:
 
 Be pragmatic: routine minor/patch updates with no known incidents should PASS.
 Only FLAG when there is a real supply-chain warning, critical CVE in the *new* version, or a widely reported breaking regression.
+Batch independent web searches in parallel when possible. You are limited to {max_tool_turns} tool turns total (including the final structured output call); as you approach that limit, stop searching and finalize your verdict.
 
 Respond ONLY with a JSON object matching this exact schema (no markdown fences):
 {
@@ -42,14 +45,20 @@ Respond ONLY with a JSON object matching this exact schema (no markdown fences):
 """
 
 
-def call_polytoken(model: str, script_dir: Path, user_prompt: str) -> str:
+def call_polytoken(
+    model: str,
+    script_dir: Path,
+    user_prompt: str,
+    max_tool_turns: int = DEFAULT_MAX_TOOL_TURNS,
+) -> str:
     pt_bin = shutil.which("polytoken") or str(Path.home() / ".nix-profile/bin/polytoken")
     if not Path(pt_bin).exists():
         raise RuntimeError(f"polytoken binary not found at {pt_bin}")
 
     facets_dir = script_dir / "facets"
     schema_path = script_dir / "vet-schema.json"
-    full_prompt = f"{SYSTEM_PROMPT}\n\n{user_prompt}"
+    system_prompt = SYSTEM_PROMPT.replace("{max_tool_turns}", str(max_tool_turns))
+    full_prompt = f"{system_prompt}\n\n{user_prompt}"
 
     with tempfile.TemporaryDirectory(prefix="fleet-vet-") as scratch_dir:
         cmd = [
@@ -62,7 +71,7 @@ def call_polytoken(model: str, script_dir: Path, user_prompt: str) -> str:
             "--model",
             model,
             "--max-tool-turns",
-            "8",
+            str(max_tool_turns),
             "--output-schema",
             str(schema_path),
             full_prompt,
@@ -109,6 +118,7 @@ def main() -> int:
     fleet = json.loads(Path(args.fleet).read_text(encoding="utf-8"))
     vet_cfg = fleet.get("vetting", {})
     model = os.environ.get("VET_MODEL") or args.model or vet_cfg.get("polytokenModel", "hydrogen(medium)")
+    max_tool_turns = int(vet_cfg.get("maxToolTurns", DEFAULT_MAX_TOOL_TURNS))
 
     if args.diff_file:
         diff_text = Path(args.diff_file).read_text(encoding="utf-8").strip()
@@ -138,7 +148,7 @@ def main() -> int:
         )
 
     try:
-        raw = call_polytoken(model, script_dir, user_prompt)
+        raw = call_polytoken(model, script_dir, user_prompt, max_tool_turns=max_tool_turns)
         parsed = extract_json(raw)
     except (RuntimeError, KeyError, json.JSONDecodeError, subprocess.TimeoutExpired) as exc:
         err = {
