@@ -50,11 +50,17 @@ much rarer.
 
 ## PR descriptions
 
-Open on the problem, the change, or a ticket reference. No "## Summary"
-heading unless the template demands it. Use "I" for the author's own decisions
-and ask reviewers direct questions. Bullets only for genuinely separate changes
-or known issues. End with whatever is last and useful: a limitation, a test
-result, a question.
+Keep it succinct: cover only high-level surface/behavior changes, critical
+non-obvious contracts or caveats, and a short *why* when the change isn't
+self-explanatory. Aim for short paragraphs (1–3 sentences each).
+
+Open directly on the change when naming it makes the gap obvious, or on a
+one-sentence problem or ticket reference when it doesn't. Skip recapping how
+the codebase currently works for a teammate who already knows it. No
+"## Summary" heading unless the template demands it. Use "I" for the author's
+own decisions and ask reviewers direct questions. Bullets only for genuinely
+separate changes or known issues. End with whatever is last and useful: a
+limitation, a test result, a question.
 
 > Load the widget index once at startup instead of on every request. This cut
 > startup time by about 15% in my test (probably less with a small store).
@@ -63,14 +69,18 @@ result, a question.
 > separate PR?
 
 Reviewers read the description next to the diff, which already shows the
-plumbing. Describe what changes for the person running it (the workflow, the
-visible effect), the risks, and what's blocking the merge, not the code:
+plumbing. Describe what changes for the person running or calling it, the
+risks, and what's blocking the merge, not the code:
 
-- No lists of added functions, types, or files, no internal field or storage
-  names, and no file paths next to symbol names (without a deep link,
-  reviewers use symbol search). "Adds FFI accessors for the new claims" beats
-  naming all ten. Design reasons (a lifetime invariant, why a union) go in
-  code comments, not the PR.
+- Summarize categories instead of enumerating variants, functions, types, or
+  files, and skip internal field/storage names and file paths next to symbols
+  (without a deep link, reviewers use symbol search). "Supports
+  `set_read_timeout` across blocking socket types" beats listing every struct,
+  trait, and enum variant. Per-variant edge cases and design reasons (a
+  lifetime invariant, why a union) go in code comments, not the PR.
+- State caller-visible effects, not internal wiring. Don't narrate how shared
+  helpers, macros, or runtime quirks produce a behavior (put those in code
+  comments). State the resulting behavior in a sentence.
 - Describe the full change, not the commit structure. Don't mention commit
   counts ("across 3 commits"), per-commit breakdowns, or "review commit by
   commit" unless there's a genuine outlier (like a noisy mechanical or
@@ -83,13 +93,13 @@ visible effect), the risks, and what's blocking the merge, not the code:
 - Never list automated tests that were run or skipped. The forge UI and test
   files already show that. Report only testing the reviewer can't see: perf
   runs, manual checks, canaries.
-- Mention only what a reviewer wouldn't assume. Skip expected behavior and
-  defensive negatives ("Read-only, doesn't deploy anything", "Adds no `unwrap`
-  on input paths"), and don't tell reviewers where to focus ("X is the main
-  thing to check:", just state the point).
+- Mention only what a reviewer wouldn't assume. Skip expected or unchanged
+  behavior, obvious scope limits, and defensive negatives ("Read-only, doesn't
+  deploy anything", "Adds no `unwrap` on input paths"), and don't tell
+  reviewers where to focus ("X is the main thing to check:", just state the
+  point).
 - Don't explain standard language, library, or wire-format mechanics (e.g.
-  how Rust `Option` or protobuf `optional` fields behave on the wire). Only
-  call out a runtime gotcha when it drove a non-obvious implementation choice.
+  how Rust `Option` or protobuf `optional` fields behave on the wire).
 - Skip reasons the reader can work out. "Depends on #11, which has to merge
   first" needs no "because we pin its head (full SHA)".
 
