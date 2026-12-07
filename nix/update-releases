@@ -31,6 +31,82 @@ lookup_sha256() {
   printf '%s\n' "$hash"
 }
 
+resolve_github_asset_sha256() {
+  local entry="$1"
+  local filename="$2"
+  local hash url
+  hash="$(jq -r --arg f "$filename" '.assets[$f].sha256 // empty' <<<"$entry")"
+  if [[ "$hash" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    printf '%s\n' "$hash"
+    return 0
+  fi
+  url="$(jq -r --arg f "$filename" '.assets[$f].url // empty' <<<"$entry")"
+  if [[ -z "$url" ]]; then
+    echo "Missing download URL for $filename" >&2
+    return 1
+  fi
+  if command -v sha256sum >/dev/null 2>&1; then
+    hash="$(curl -fsSL "$url" | sha256sum | awk '{print $1}')"
+  else
+    hash="$(curl -fsSL "$url" | shasum -a 256 | awk '{print $1}')"
+  fi
+  if [[ ! "$hash" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    echo "Failed to compute sha256 for $filename" >&2
+    return 1
+  fi
+  printf '%s\n' "$hash"
+}
+
+jj_repo="jj-vcs/jj"
+jj_cooldown_secs=86400
+jj_releases_json=""
+if command -v gh >/dev/null 2>&1; then
+  jj_releases_json="$(gh api "repos/$jj_repo/releases?per_page=20" 2>/dev/null || true)"
+fi
+if [[ -z "$jj_releases_json" ]]; then
+  jj_releases_json="$(curl -fsSL "https://api.github.com/repos/$jj_repo/releases?per_page=20")"
+fi
+jj_entry="$(jq -ce --argjson cooldown "$jj_cooldown_secs" '
+  (now - $cooldown) as $cutoff |
+  [
+    .[]
+    | select((.draft | not) and (.prerelease | not) and (.published_at != null))
+    | select((.published_at | fromdateiso8601) <= $cutoff)
+    | .tag_name as $tag
+    | {
+        tag: $tag,
+        published_at: .published_at,
+        assets: (
+          (.assets // [])
+          | map({
+              key: .name,
+              value: {
+                url: .browser_download_url,
+                sha256: ((.digest // "") | if startswith("sha256:") then sub("^sha256:"; "") else "" end)
+              }
+            })
+          | from_entries
+        )
+      }
+    | select(
+        (.assets["jj-\($tag)-aarch64-apple-darwin.tar.gz"] != null) and
+        (.assets["jj-\($tag)-aarch64-unknown-linux-musl.tar.gz"] != null) and
+        (.assets["jj-\($tag)-x86_64-unknown-linux-musl.tar.gz"] != null)
+      )
+  ]
+  | sort_by(.published_at | fromdateiso8601)
+  | last
+  | if . == null then empty else . end
+' <<<"$jj_releases_json")" || {
+  echo "Failed to find a $jj_repo release older than ${jj_cooldown_secs}s with required assets" >&2
+  exit 1
+}
+jj_tag="$(jq -r '.tag' <<<"$jj_entry")"
+jj_ver="${jj_tag#v}"
+jj_aarch64_darwin="$(resolve_github_asset_sha256 "$jj_entry" "jj-$jj_tag-aarch64-apple-darwin.tar.gz")"
+jj_aarch64_linux="$(resolve_github_asset_sha256 "$jj_entry" "jj-$jj_tag-aarch64-unknown-linux-musl.tar.gz")"
+jj_x86_64_linux="$(resolve_github_asset_sha256 "$jj_entry" "jj-$jj_tag-x86_64-unknown-linux-musl.tar.gz")"
+
 jcw_repo="TimoFreiberg/jj-conflict-workspace"
 jcw_tag="$(latest_tag "$jcw_repo")"
 jcw_ver="${jcw_tag#v}"
@@ -65,6 +141,10 @@ jq -n \
   --arg jcw_ad "$jcw_aarch64_darwin" \
   --arg jcw_al "$jcw_aarch64_linux" \
   --arg jcw_xl "$jcw_x86_64_linux" \
+  --arg jj_ver "$jj_ver" \
+  --arg jj_ad "$jj_aarch64_darwin" \
+  --arg jj_al "$jj_aarch64_linux" \
+  --arg jj_xl "$jj_x86_64_linux" \
   --arg lh_ver "$lh_ver" \
   --arg lh_sha "$lh_sha256" \
   --arg pt_ver "$pt_ver" \
@@ -78,6 +158,14 @@ jq -n \
         "aarch64-darwin": $jcw_ad,
         "aarch64-linux": $jcw_al,
         "x86_64-linux": $jcw_xl
+      }
+    },
+    jj: {
+      version: $jj_ver,
+      sha256: {
+        "aarch64-darwin": $jj_ad,
+        "aarch64-linux": $jj_al,
+        "x86_64-linux": $jj_xl
       }
     },
     "lavish-hub": {

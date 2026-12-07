@@ -7,9 +7,17 @@
       "x86_64-linux": "865da5d02302f07b832f1cdc8921d0b63444534e5d4dd77514e5d62e5f084d73"
     }
   },
+  "jj": {
+    "version": "0.48.0",
+    "sha256": {
+      "aarch64-darwin": "b07c08bb399066b4997322f368a2b55c0cac904e20027a2cd8ba0dbbcca65ede",
+      "aarch64-linux": "70e76772b37f5ef6bab8f896958b9bff9c9ace880b7219f7ca22a31887603dd9",
+      "x86_64-linux": "8b9f6a597d9c06a6e12cc4462438ce0b19c8bf493344423f8d66a099601ffd2e"
+    }
+  },
   "lavish-hub": {
-    "version": "0.2.3",
-    "sha256": "ae3ba031a7e94c1f82b0721180fb9a11293243f52ea894061ed7f0c301d099b6"
+    "version": "0.2.5",
+    "sha256": "44adff7c5cdebf6fa696ac6949a1963df0b923fdef9a8b676a5b317567327e05"
   },
   "polytoken": {
     "version": "0.9.11",

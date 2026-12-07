@@ -38,6 +38,7 @@ in {
     # bin/update holds nixpkgs-unstable on a 24h cooldown while tracking Home Manager master,
     # so version strings can briefly diverge around NixOS release branch-offs.
     home.enableNixpkgsReleaseCheck = false;
+    programs.jujutsu.package = custom.jj;
     home.packages = with pkgs; [
       _1password-cli bun cargo-binstall cargo-nextest cargo-sweep curl delta eza fd gh git jq just neovim
       nodejs ripgrep ripgrep-all rustup shellcheck tig tokei trash-cli uv zstd
