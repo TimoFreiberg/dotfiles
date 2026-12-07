@@ -21,3 +21,7 @@ If anything goes wrong with jj,
 - Body (include unless trivial, like formatting or a simple rename): 1-2 short paragraphs of plain prose giving a bird's-eye view of *why* (problem, constraint, or context the diff doesn't show) and, only when non-obvious, the high-level *how*. No file lists, detailed change lists, or diff narration.
 - Check `jj log` for existing conventions in the project.
 - Skip footers and sign-offs.
+
+## Skills
+
+When you use a skill and later in the session hit something it should have handled (a pitfall, missing convention, or correction), propose updating that skill (or note it in your result if you're a subagent).

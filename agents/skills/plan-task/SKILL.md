@@ -42,6 +42,13 @@ verification. If temporary tests are added to the repository, identify them in
 the plan and remove them after review, then verify the final deliverable with
 the retained checks.
 
+Include two short sections (write `none` when empty) so downstream passes
+know what carries operator authority:
+
+- `Human decisions`: choices the operator explicitly made or confirmed.
+- `Unverified assumptions`: assumptions not worth checking before
+  implementation, each with what would confirm or refute it.
+
 Run `plan-reviewer` with `model_override: "mg:review_thorough"`, and ask it
 to flag unnecessary machinery already in the plan, not just missing pieces,
 while respecting the distinction between lasting regression coverage and
