@@ -16,8 +16,9 @@ Colocated repos: a detached git HEAD is normal. Don't fix it, and don't
 change state through git; read-only git commands are fine.
 
 Other repos: use `jj -R <abs-path>`; `cd` doesn't persist between tool
-calls. Bare `jj` shows the in-progress graph; `jj log -r '<rev>::'` shows
-everything under a commit.
+calls. Prefer `jj flat-log` (active stack) or `jj flat-log-all` (all mutable
+stacks) over bare `jj` so parent links are explicit; `jj log -r '<rev>::'`
+shows everything under a commit.
 
 Undo, don't hand-repair: `jj undo` for the last operation; otherwise find the
 bad one in `jj op log`, then `jj op revert <op-id>`, or `jj op restore <op-id>`

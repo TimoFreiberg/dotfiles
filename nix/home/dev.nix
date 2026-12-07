@@ -18,12 +18,27 @@ in {
       revset-aliases = {
         "closest_merge(to)" = "heads(::to & merges())";
         branch_leaves = "((roots(trunk()..@)::) ~ ::@) ~ empty()";
+        current_stack = "roots(immutable_heads()..@):: | parents(roots(immutable_heads()..@))";
+      };
+      template-aliases = {
+        flat_log = ''
+          if(current_working_copy, "@ ", "  ")
+          ++ change_id.short(8)
+          ++ " <- [" ++ parents.map(|p| p.change_id().short(8)).join(",") ++ "]"
+          ++ if(bookmarks, " (" ++ bookmarks ++ ")")
+          ++ if(empty, " (empty)")
+          ++ if(conflict, " (conflict)")
+          ++ " " ++ description.first_line() ++ "\n"
+          ++ if(!immutable && parents.all(|p| p.immutable()), "\n")
+        '';
       };
       aliases = {
         stack = [ "rebase" "--after" "trunk()" "--before" "closest_merge(@)" "--revisions" ];
         stage = [ "stack" "closest_merge(@)+:: ~ empty()" ];
         restack = [ "rebase" "--onto" "trunk()" "--source" "roots(trunk()..) & mutable()" "--simplify-parents" ];
         slip = [ "rebase" "--before" "closest_merge(@)" "--after" ];
+        flat-log = [ "log" "--no-graph" "-r" "current_stack" "-T" "flat_log" ];
+        flat-log-all = [ "log" "--no-graph" "-T" "flat_log" ];
       };
       ui = { default-command = "log"; conflict-marker-style = "git"; };
     };
