@@ -1,8 +1,6 @@
 ---
 name: polytoken-logs
-description: "Where Polytoken keeps session transcripts, tool output, and daemon logs on disk. Invoked by the operator only."
-polytoken:
-  disable_model_invocation: true
+description: "How to read Polytoken session transcripts, tool output, and daemon logs"
 ---
 
 The operator wants you to look at Polytoken's own on-disk data. Everything
