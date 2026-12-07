@@ -7,7 +7,9 @@ All examples below are invented.
 Practical and direct, about the change at hand. Explain the concrete cause and
 consequence, not the value of the change. Confidence tracks evidence: use
 "should", "might", or "probably" when the outcome isn't verified, and say what
-a fix doesn't cover. Never invent certainty, test results, or follow-ups.
+a fix doesn't cover when a reader would otherwise assume it does (not
+neighboring mechanisms with their own settings). Never invent certainty, test
+results, or follow-ups.
 
 Contractions, "we", and parentheses (for caveats and qualifiers) are normal.
 Length follows the content: a detailed causal chain or caveat is worth the
@@ -76,8 +78,14 @@ risks, and what's blocking the merge, not the code:
   files, and skip internal field/storage names and file paths next to symbols
   (without a deep link, reviewers use symbol search). "Supports
   `set_read_timeout` across blocking socket types" beats listing every struct,
-  trait, and enum variant. Per-variant edge cases and design reasons (a
-  lifetime invariant, why a union) go in code comments, not the PR.
+  trait, and enum variant. Use the shortest name that's unambiguous next to
+  the diff (`TimedOut`, not `io::ErrorKind::TimedOut`) and drop module paths.
+  Per-variant edge cases and design reasons (a lifetime invariant, why a
+  union) go in code comments, not the PR.
+- For a new option, field, or flag, state its default and any special values
+  ("`None` disables it, `0` fails immediately") instead of justifying why it
+  exists when the name makes that obvious. If you also ask reviewers about a
+  design choice, don't argue it earlier in the description.
 - State caller-visible effects, not internal wiring. Don't narrate how shared
   helpers, macros, or runtime quirks produce a behavior (put those in code
   comments). State the resulting behavior in a sentence.
