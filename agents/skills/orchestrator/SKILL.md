@@ -155,6 +155,22 @@ act on none of it. Have it:
   post-implementation evidence.
 - Offer 0–3 one-sentence `Where next` options.
 
+### Commit reorganization (human-reviewed work only)
+
+Skip when `Review artifacts:` is `none` or when Cleanup was deferred. To avoid
+adding latency, overlap this with the two passes above:
+
+- **In parallel with Cold PR review:** launch a read-only planner on
+  `<base>..<final>` to propose the cleanest atomic, buildable commit sequence
+  (or return `already atomic` to skip).
+- **In parallel with Maintainer second-look** (after Cold PR review's repair,
+  if any, settles `<final>`): if reorganization is needed, run one implementer
+  (`mg:implementer`) in a temporary `jj` workspace (@skill:jj-workspaces) to
+  apply that split (folding in any cold-review repair), write commit messages
+  per `AGENTS.md`, verify each intermediate commit builds and
+  `jj diff --from <old_final> --to <new_final>` is empty, and update `<final>`
+  before step 7.
+
 ## 7. Review artifacts
 
 Skip if the plan requests none. Generate and publish them only under the same
