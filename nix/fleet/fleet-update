@@ -331,7 +331,22 @@ eval_remote_hosts() {
   done
 }
 
-# Advance nixpkgs using Hydra-cached channels.nixos.org/nixpkgs-unstable revisions with a monotonic cooldown.
+fetch_nixpkgs_commit_ts() {
+  local rev="$1" iso=""
+  if command -v gh >/dev/null 2>&1; then
+    iso="$(gh api "repos/NixOS/nixpkgs/commits/$rev" --jq '.commit.committer.date // empty' 2>/dev/null || true)"
+  fi
+  if [ -z "$iso" ]; then
+    iso="$(curl -fsSL "https://api.github.com/repos/NixOS/nixpkgs/commits/$rev" 2>/dev/null | jq -r '.commit.committer.date // empty' || true)"
+  fi
+  if [ -n "$iso" ]; then
+    jq -rn --arg d "$iso" 'try ($d | fromdateiso8601) catch 0' 2>/dev/null || echo 0
+  else
+    echo 0
+  fi
+}
+
+# Advance nixpkgs using Hydra-cached channels.nixos.org/nixpkgs-unstable revisions with a commit-age cooldown.
 advance_nixpkgs_channel_cooldown() {
   local cooldown_hours cooldown_secs now_ts history_file channel_rev
   cooldown_hours="$(jq -r '.policy.nixpkgsCooldownHours // 24' "$FLEET_JSON")"
@@ -340,42 +355,44 @@ advance_nixpkgs_channel_cooldown() {
   history_file="$STATE_ROOT/nixpkgs-channel-history.jsonl"
   touch "$history_file"
 
+  local channel_commit_ts=0
   channel_rev="$(curl -fsSL "https://channels.nixos.org/nixpkgs-unstable/git-revision" 2>/dev/null | tr -d '[:space:]' || true)"
   if [[ "$channel_rev" =~ ^[0-9a-f]{40}$ ]]; then
-    if ! grep -q "\"$channel_rev\"" "$history_file" 2>/dev/null; then
-      jq -cn --argjson ts "$now_ts" --arg rev "$channel_rev" '{ts: $ts, rev: $rev}' >>"$history_file"
+    channel_commit_ts="$(jq -rs --arg rev "$channel_rev" \
+      'map(select(.rev == $rev and ((.commit_ts // 0) > 0)) | .commit_ts) | last // 0' "$history_file" 2>/dev/null || echo 0)"
+    if [ "${channel_commit_ts:-0}" -le 0 ]; then
+      channel_commit_ts="$(fetch_nixpkgs_commit_ts "$channel_rev")"
+      jq -cn --argjson ts "$now_ts" --argjson commit_ts "$channel_commit_ts" --arg rev "$channel_rev" \
+        '{ts: $ts, commit_ts: $commit_ts, rev: $rev}' >>"$history_file"
     fi
   fi
 
-  local candidate_rev=""
-  candidate_rev="$(jq -rs --argjson cutoff $((now_ts - cooldown_secs)) \
-    'map(select(.ts <= $cutoff)) | last | .rev // empty' "$history_file" 2>/dev/null || true)"
-
-  # Bootstrap on first day: if no recorded channel rev is old enough yet, check the channel commit's own timestamp.
-  if [[ ! "$candidate_rev" =~ ^[0-9a-f]{40}$ ]] && [[ "$channel_rev" =~ ^[0-9a-f]{40}$ ]]; then
-    local commit_iso=""
-    if command -v gh >/dev/null 2>&1; then
-      commit_iso="$(gh api "repos/NixOS/nixpkgs/commits/$channel_rev" --jq '.commit.committer.date // empty' 2>/dev/null || true)"
-    fi
-    if [ -z "$commit_iso" ]; then
-      commit_iso="$(curl -fsSL "https://api.github.com/repos/NixOS/nixpkgs/commits/$channel_rev" 2>/dev/null | jq -r '.commit.committer.date // empty' || true)"
-    fi
-    if [ -n "$commit_iso" ]; then
-      local commit_ts
-      commit_ts="$(jq -rn --arg d "$commit_iso" '$d | fromdateiso8601' 2>/dev/null || echo 0)"
-      if [ "$commit_ts" -gt 0 ] && [ $((now_ts - commit_ts)) -ge "$cooldown_secs" ]; then
-        candidate_rev="$channel_rev"
-      fi
+  local cutoff=$((now_ts - cooldown_secs))
+  local candidate_rev="" candidate_commit_ts=0
+  if [[ "$channel_rev" =~ ^[0-9a-f]{40}$ ]] && [ "${channel_commit_ts:-0}" -gt 0 ] && [ "$channel_commit_ts" -le "$cutoff" ]; then
+    candidate_rev="$channel_rev"
+    candidate_commit_ts="$channel_commit_ts"
+  else
+    local candidate_line=""
+    candidate_line="$(jq -rs --argjson cutoff "$cutoff" '
+      group_by(.rev)
+      | map(sort_by(.commit_ts // 0) | last)
+      | (map(select((.commit_ts // 0) > 0 and .commit_ts <= $cutoff)) | sort_by(.commit_ts) | last)
+        // (map(select((.commit_ts // 0) == 0 and .ts <= $cutoff)) | sort_by(.ts) | last)
+      | if . == null then empty else "\(.rev)\t\(.commit_ts // 0)" end
+    ' "$history_file" 2>/dev/null || true)"
+    if [ -n "$candidate_line" ]; then
+      IFS=$'\t' read -r candidate_rev candidate_commit_ts <<<"$candidate_line"
     fi
   fi
 
   if [[ ! "$candidate_rev" =~ ^[0-9a-f]{40}$ ]]; then
-    echo "  ℹ No cached nixpkgs-unstable channel revision older than ${cooldown_hours}h yet; keeping current pin"
+    echo "  ℹ No cached nixpkgs-unstable channel revision with commit age >= ${cooldown_hours}h yet; keeping current pin"
     return 0
   fi
 
   # Guard against moving nixpkgs backwards relative to the current flake.lock.
-  local current_rev current_mod candidate_iso candidate_ts
+  local current_rev current_mod
   current_rev="$(jq -r '.nodes.nixpkgs.locked.rev // empty' "$REPO_DIR/flake.lock")"
   current_mod="$(jq -r '.nodes.nixpkgs.locked.lastModified // 0' "$REPO_DIR/flake.lock")"
   if [ "$candidate_rev" = "$current_rev" ]; then
@@ -383,15 +400,10 @@ advance_nixpkgs_channel_cooldown() {
     return 0
   fi
 
-  candidate_iso=""
-  if command -v gh >/dev/null 2>&1; then
-    candidate_iso="$(gh api "repos/NixOS/nixpkgs/commits/$candidate_rev" --jq '.commit.committer.date // empty' 2>/dev/null || true)"
+  if [ "${candidate_commit_ts:-0}" -le 0 ]; then
+    candidate_commit_ts="$(fetch_nixpkgs_commit_ts "$candidate_rev")"
   fi
-  if [ -z "$candidate_iso" ]; then
-    candidate_iso="$(curl -fsSL "https://api.github.com/repos/NixOS/nixpkgs/commits/$candidate_rev" 2>/dev/null | jq -r '.commit.committer.date // empty' || true)"
-  fi
-  candidate_ts="$(jq -rn --arg d "$candidate_iso" 'try ($d | fromdateiso8601) catch 0' 2>/dev/null || echo 0)"
-  if [ "$candidate_ts" -gt 0 ] && [ "$candidate_ts" -le "$current_mod" ]; then
+  if [ "${candidate_commit_ts:-0}" -gt 0 ] && [ "$candidate_commit_ts" -le "$current_mod" ]; then
     echo "  ℹ Cooled channel revision ${candidate_rev:0:7} is not newer than current pin; keeping current pin"
     return 0
   fi
