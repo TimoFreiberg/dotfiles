@@ -12,6 +12,12 @@ with `jj split -m "<msg>" <paths>`. For a hunk-level split, `jj new <rev>-`,
 bring in the wanted part with `jj restore --from <rev> <paths>` plus edits,
 then `jj rebase -s <rev> -d @`; jj drops the moved changes from the original.
 
+Batch multi-commit edits in one shell call instead of one turn per commit:
+collapse a range with `jj squash --from A..B --into A --use-destination-message`,
+or rebuild a messy stack from scratch by chaining `jj new <base>` with
+`jj restore --from <old-tip> <paths> && jj commit -m "<msg>"` steps and
+verifying `jj diff --from <old-tip> --to @-` is empty.
+
 Colocated repos: a detached git HEAD is normal. Don't fix it, and don't
 change state through git; read-only git commands are fine.
 
