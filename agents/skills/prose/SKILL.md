@@ -18,10 +18,11 @@ docs, and commit messages. Their reader knows the product but not this work.
 
 Then a reviewer (`model_override: "mg:review_thorough"`) checks the result:
 would its reader understand each piece on a first pass without reconstructing
-context, does it use the codebase's own terms, is anything false, and what
-could the reader do without? Send its findings back to the writer with
-`resume_from`. Stop when the reviewer has nothing material, or after two
-rounds.
+context, does it follow `voice.md`, does it use the codebase's own terms, is
+anything false, and what can be cut (plumbing, file paths, commit commentary,
+automated test lists, standard language/format explanations)? Send its
+findings back to the writer with `resume_from`. Stop when the reviewer has
+nothing material, or after two rounds.
 
 When you are the writer, or editing a small piece directly without subagents,
 apply the writer rules above and [references/voice.md](references/voice.md).

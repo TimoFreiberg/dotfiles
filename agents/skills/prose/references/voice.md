@@ -66,21 +66,30 @@ Reviewers read the description next to the diff, which already shows the
 plumbing. Describe what changes for the person running it (the workflow, the
 visible effect), the risks, and what's blocking the merge, not the code:
 
-- No lists of added functions, types, or files, and no internal field or
-  storage names. "Adds FFI accessors for the new claims" beats naming all ten.
-  Design reasons (a lifetime invariant, why a union) go in code comments, not
-  the PR.
+- No lists of added functions, types, or files, no internal field or storage
+  names, and no file paths next to symbol names (without a deep link,
+  reviewers use symbol search). "Adds FFI accessors for the new claims" beats
+  naming all ten. Design reasons (a lifetime invariant, why a union) go in
+  code comments, not the PR.
+- Describe the full change, not the commit structure. Don't mention commit
+  counts ("across 3 commits"), per-commit breakdowns, or "review commit by
+  commit" unless there's a genuine outlier (like a noisy mechanical or
+  generated commit to skip, or a stacked commit that will drop on rebase).
 - Put blockers and release holds (dependencies, "don't release beyond canary
   until…") near the top, and state each fact once, not again in a later
   section.
 - Delete template sections that don't apply instead of filling them with
   "None, because…".
-- Report only testing the reviewer can't see: perf runs, manual checks,
-  canaries. CI and the test files already show which tests exist and pass.
+- Never list automated tests that were run or skipped. The forge UI and test
+  files already show that. Report only testing the reviewer can't see: perf
+  runs, manual checks, canaries.
 - Mention only what a reviewer wouldn't assume. Skip expected behavior and
   defensive negatives ("Read-only, doesn't deploy anything", "Adds no `unwrap`
   on input paths"), and don't tell reviewers where to focus ("X is the main
   thing to check:", just state the point).
+- Don't explain standard language, library, or wire-format mechanics (e.g.
+  how Rust `Option` or protobuf `optional` fields behave on the wire). Only
+  call out a runtime gotcha when it drove a non-obvious implementation choice.
 - Skip reasons the reader can work out. "Depends on #11, which has to merge
   first" needs no "because we pin its head (full SHA)".
 
