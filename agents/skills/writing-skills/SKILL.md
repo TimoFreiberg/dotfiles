@@ -3,6 +3,8 @@ name: writing-skills
 description: "Use when writing, editing, or trimming a skill or other agent instructions."
 ---
 
+Load `polytoken:instructing-agents` first. This skill adds a bias toward less:
+
 A skill gives a capable agent a procedure it wouldn't otherwise follow. It is
 not the place to make the agent careful or thorough: it already tries to be,
 and checklists of quality dimensions crowd out the procedure and get followed
@@ -20,12 +22,10 @@ Make each decision once and let the rest follow from it, rather than
 restating it per case. Leave out what the harness and tools already handle.
 Prefer porting a good existing skill over elaborating your own.
 
-The `description` field only tells the agent when to load the skill: keep it
-to a high-level summary (or broad trigger guidance when the skill should load
-often), with no implementation details.
+Keep implementation details out of `description`; it only tells the agent when
+to load the skill.
 
 When you cut something, say what and why, so the operator can put it back.
 
-For instructions that touch credentials, shell, or version control, also read
-`$HOME/dotfiles/.agents/skills/prompt-security-hardening/SKILL.md`; to
-pressure-test behavior, `$HOME/dotfiles/.agents/skills/testing-skills-with-subagents/SKILL.md`.
+To pressure-test a discipline skill, also read
+`$HOME/dotfiles/.agents/skills/testing-skills-with-subagents/SKILL.md`.

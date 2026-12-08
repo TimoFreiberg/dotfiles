@@ -9,26 +9,20 @@ consequence, not the value of the change. Confidence tracks evidence: use
 "should", "might", or "probably" when the outcome isn't verified, and say what
 a fix doesn't cover when a reader would otherwise assume it does (not
 neighboring mechanisms with their own settings). Never invent certainty, test
-results, or follow-ups.
+results, or follow-ups, and don't claim "I tested" for checks you didn't run
+yourself.
 
 Contractions, "we", and parentheses (for caveats and qualifiers) are normal.
 Length follows the content: a detailed causal chain or caveat is worth the
 words, and a one-line subject with no body is fine for a trivial change. Stop
 when the useful information ends; no wrap-up.
 
-Cut what the reader doesn't need in order to act: context they already have,
-how a result was found, reassurance. Keep conditions and limits. A shorter
-sentence that drops an "only when" or an exception is a bug.
+Cut context the reader already has, how a result was found, and reassurance.
 
 Know what the reader can already see. A code comment sits next to the code, a
 commit message next to its diff, a review comment next to the author's own
 code. Don't restate that. Spend the words on what they can't see from there:
 why, the condition that triggers it, the consequence.
-
-Prefer active voice, but passive voice is fine when the affected thing is the
-subject that matters ("The widget is removed when its timer expires."). Don't
-invent a human actor when none acted ("The test fails with an empty store"),
-and don't claim "I tested" for checks you didn't run yourself.
 
 ## Commit messages
 

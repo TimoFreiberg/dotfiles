@@ -12,7 +12,7 @@ If anything goes wrong with jj,
 - Before starting work, ensure the current change is empty (`jj show`). If not: commit stale changes or `jj new`.
 - Review changes with `jj diff --git` before committing.
 - Commit only the files you touched: `jj commit <paths...> -m "..."`
-- Do NOT push without asking.
+- Push or open a PR (including a draft) only when asked. Before pushing an existing bookmark, fetch the target remote and check `jj log -r '<bookmark>..<bookmark>@<remote>'`; if any commits would be overwritten, get explicit approval first.
 
 ### Commit Messages
 

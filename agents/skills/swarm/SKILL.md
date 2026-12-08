@@ -9,6 +9,9 @@ Subagents hand work to each other through files, not through your context:
 you pass paths, they read what they need. `board` in this skill's directory
 carries short messages between agents that are still running.
 
+For one instruction set swept across many independent slices, use
+`polytoken:subagent-fanout` instead.
+
 ## Setup
 
 Run `<this skill's directory>/board init <session ID> <task-name>`, with

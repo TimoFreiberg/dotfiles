@@ -41,10 +41,13 @@ observations. Implementers must not independently expand safeguards in ways
 that change scope, useful behavior, or operational prerequisites; treat an
 uncovered risk requiring such a change as a blocking decision below. Routine
 correctness within the approved design does not require renewed approval. When
-part of the plan hits a consequential unapproved decision, stop on the blocked
-work (leaving it unstarted or backed out)—do not add speculative abstractions,
-workarounds, or unauthorized scope changes—and complete and verify any
-genuinely independent work within the plan and its approved deferral bounds.
+part of the plan hits a consequential unapproved decision, **stop** on the
+blocked work (leaving it unstarted or backed out; this overrides any
+instruction to persist or assume and carry on). Pass this rule in every
+implementer handoff, enforce it yourself (don't dispatch another agent to
+decide it), never push past it with speculative abstractions, workarounds, or
+unauthorized scope changes, and complete and verify any genuinely independent
+work within the plan and its approved deferral bounds.
 If no independent work was committed, skip to the report.
 
 ## 2. Review round 1

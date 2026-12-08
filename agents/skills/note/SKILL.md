@@ -32,4 +32,4 @@ if missing, where `<repo>` is the current repository's directory name:
   own ID or a guess). Omit ` ·session:<id>` if unavailable.
 
 Don't commit, touch neighboring files, or act on the note; morning grooming
-triages the inbox. Reply only with the line written.
+triages the inbox.
