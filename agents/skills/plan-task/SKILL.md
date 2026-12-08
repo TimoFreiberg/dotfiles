@@ -3,8 +3,10 @@ name: plan-task
 description: "How to operate in the plan facet"
 ---
 
-Run `grill-me` before writing the plan, even when the request sounds
-specific. In-scope work that isn't planned needs an operator-approved
+Check for open decisions, hidden assumptions, or a cheaper change on another
+system with `grill-me` before writing the plan; skip the interview when the
+brief and code already settle it, but still confirm the boundary and stated
+assumptions. In-scope work that isn't planned needs an operator-approved
 deferral with bounds: what execution may do meanwhile and what it must not
 decide.
 
@@ -21,8 +23,8 @@ invariants and an independently reviewable commit sequence. If the project's
 human code-review artifacts while keeping planning, tests, correctness review,
 and product/architecture artifacts. Otherwise, ask whether the work is headed
 for human review or a PR and which review artifacts to generate at the
-end—suggesting `review-brief` and a Markdown PR description draft in the
-hub—and record the choice as a "Review artifacts:" line (`none` if declined).
+end—suggesting a Markdown PR description draft in the hub—and record the choice
+as a "Review artifacts:" line (`none` if declined).
 Carry any stated priorities into the plan
 so implementers and reviewers preserve them. Ask when competing priorities
 would materially change the approach.

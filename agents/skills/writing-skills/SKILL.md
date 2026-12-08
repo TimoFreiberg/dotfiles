@@ -27,5 +27,4 @@ to load the skill.
 
 When you cut something, say what and why, so the operator can put it back.
 
-To pressure-test a discipline skill, also read
-`$HOME/dotfiles/.agents/skills/testing-skills-with-subagents/SKILL.md`.
+To pressure-test a discipline skill, also load `testing-skills-with-subagents`.
