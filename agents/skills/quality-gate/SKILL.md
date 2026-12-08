@@ -60,7 +60,11 @@ parallel with the level's Correctness count):
     improve this, make it simpler, or get the same result more cleanly (citing
     `file:line` and tradeoffs, questioning choices not in `Human decisions`
     first, and `Human decisions` only with genuinely new post-implementation
-    evidence); and offer 0–3 one-sentence `Where next` options.
+    evidence); and offer 0–3 one-sentence `Where next` options. As soon as
+    this reviewer finishes with non-empty Maintainer notes, post them
+    immediately in a visible message and call `conversation_update` so the
+    operator can chime in while repair and verification continue (don't block
+    waiting for a reply).
 
 Repair implementers hold actionable findings to the plan or stated intent: a
 finding that asks for unrequested scope (a feature, workaround, or test coverage
