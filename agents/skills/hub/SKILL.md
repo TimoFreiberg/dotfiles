@@ -113,6 +113,9 @@ lavish-hub context --batch "$batch_id" \
   --workspace "$LAVISH_HUB_WORKSPACE" --session "$LAVISH_HUB_SESSION"
 ```
 
+After editing files without committing, run `jj status` before replying so `jj`
+snapshots the working copy before the operator reloads the hub diff.
+
 Reply to a batch:
 
 ```sh
