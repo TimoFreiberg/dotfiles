@@ -24,9 +24,9 @@ if missing, where `<repo>` is the current repository's directory name:
 
   Extract one succinct next action with enough task context to read later, not
   a handoff. Keep uncertainty or a paused idea open instead of turning it into
-  a commitment. Draft `<next action>` in one @skill:prose writer pass (no
-  reviewer), passing the verified session context, this one-line constraint,
-  and the reader (the operator scanning their TODO inbox later). `<id>` is the originating
+  a commitment. Draft `<next action>` directly using @skill:prose in direct mode
+  (no subagent), keeping the operator scanning their TODO inbox later in mind.
+  `<id>` is the originating
   Polytoken session ID from verified context (`Session:` in the main session's
   prompt, or the parent ID passed explicitly when delegated, never a subagent's
   own ID or a guess). Omit ` ·session:<id>` if unavailable.

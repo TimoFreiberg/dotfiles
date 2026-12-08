@@ -2,6 +2,7 @@
 !/.pi
 !/.todo
 .todo/.lock
+.polytoken/plugins/approvals.json.lock
 node_modules/
 .lavish/
 __pycache__/
