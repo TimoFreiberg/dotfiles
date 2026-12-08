@@ -11,6 +11,8 @@ Use `polytoken:clarifying-problems` as the base workflow, with these additions:
 - Look up missing code or environment facts yourself (or via `researcher` / a
   subagent) without blocking unrelated questions; only questions downstream of
   a pending lookup wait for it.
-- Give your recommended answer with each open decision. Don't skip confirming
-  the change's boundary and stated assumptions, and don't act on unresolved
-  consequential choices until the operator confirms shared understanding.
+- Ask interview questions via `ask_user_question` (don't ask them as plain
+  prose and end the turn), putting your recommended answer first with
+  `(Recommended)` when offering options. Don't skip confirming the change's
+  boundary and stated assumptions, and don't act on unresolved consequential
+  choices until the operator confirms shared understanding.
