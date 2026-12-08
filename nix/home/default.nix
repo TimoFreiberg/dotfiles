@@ -24,6 +24,16 @@ in {
       default = null;
       description = "Optional path to the local fleet repository (directory containing flake.nix and fleet.json).";
     };
+    secretsDir = lib.mkOption {
+      type = lib.types.str;
+      default = "${config.home.homeDirectory}/.local/state/secrets";
+      description = "Directory holding per-secret 0600 files (created 0700 on activation).";
+    };
+    secretFiles = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = {};
+      description = "Map of env var name to secret file path (relative paths resolve under dotfiles.secretsDir; absolute paths are used as-is).";
+    };
     user.name = lib.mkOption { type = lib.types.str; description = "Jujutsu author name."; };
     user.email = lib.mkOption { type = lib.types.str; description = "Jujutsu author email."; };
   };

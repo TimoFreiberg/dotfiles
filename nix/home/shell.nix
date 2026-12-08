@@ -1,9 +1,46 @@
 { config, lib, ... }:
+let
+  cfg = config.dotfiles;
+  hasSecrets = cfg.secretFiles != {};
+  resolveSecretPath = rawPath:
+    if lib.hasPrefix "/" rawPath then rawPath else "${cfg.secretsDir}/${rawPath}";
+  fishQuote = s: "'${lib.replaceStrings [ "\\" "'" ] [ "\\\\" "\\'" ] s}'";
+  fishSecretsInit = lib.concatStringsSep "\n" (
+    lib.mapAttrsToList (var: rawPath:
+      let p = fishQuote (resolveSecretPath rawPath); in ''
+        if test -r ${p}
+          set -gx ${var} (string trim < ${p})
+        end''
+    ) cfg.secretFiles
+  );
+  posixSecretsInit = ''
+    __load_secret_file() {
+      if [ -r "$2" ]; then
+        export "$1=$(tr -d '\r\n' < "$2")"
+      fi
+    }
+  '' + lib.concatStringsSep "\n" (
+    lib.mapAttrsToList (var: rawPath:
+      "__load_secret_file ${var} ${lib.escapeShellArg (resolveSecretPath rawPath)}"
+    ) cfg.secretFiles
+  ) + "\nunset -f __load_secret_file\n";
+in
 {
-  xdg.configFile."fish/functions" = {
-    source = ../../config/fish/functions;
-    recursive = true;
+  xdg.configFile = {
+    "fish/functions" = {
+      source = ../../config/fish/functions;
+      recursive = true;
+    };
+  } // lib.optionalAttrs hasSecrets {
+    "shell/local-env.sh".text = posixSecretsInit;
   };
+
+  home.activation.ensureSecretsDir = lib.mkIf hasSecrets (
+    lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+      run mkdir -p ${lib.escapeShellArg cfg.secretsDir}
+      run chmod 700 ${lib.escapeShellArg cfg.secretsDir}
+    ''
+  );
 
   programs.fish = {
     enable = true;
@@ -41,7 +78,7 @@
       if test -f "$HOME/.local/share/fish/machine.fish"
         source "$HOME/.local/share/fish/machine.fish"
       end
-    '';
+    '' + lib.optionalString hasSecrets ("\n" + fishSecretsInit + "\n");
   };
 
   programs.starship = {
