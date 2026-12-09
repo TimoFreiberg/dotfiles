@@ -170,8 +170,15 @@ rel_path() {
   fi
 }
 
-# Load env vars declared in fleet.json (.vetting.envFiles / .vetting.envDefaults) without printing secrets.
+# Load shell secrets (~/.config/shell/local-env.sh) plus any overrides/fallbacks
+# declared in fleet.json (.vetting.envFiles / .vetting.envDefaults) without printing secrets.
 load_vet_env() {
+  local local_env="${XDG_CONFIG_HOME:-$HOME/.config}/shell/local-env.sh"
+  if [ -r "$local_env" ]; then
+    # shellcheck disable=SC1090
+    . "$local_env"
+  fi
+
   local key raw_path resolved val
   while IFS=$'\t' read -r key raw_path; do
     [ -n "$key" ] || continue
