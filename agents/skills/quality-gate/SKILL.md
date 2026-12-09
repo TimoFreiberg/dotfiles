@@ -26,8 +26,9 @@ code yourself.
 - **Blocked scope (optional):** any planned work left unimplemented.
 
 Launch repair, cleanup, and reorganization implementers with
-`model_override: "mg:implementer"` and reviewers with
-`model_override: "mg:<group>"`.
+`model_override: "mg:implementer"`, Correctness and Cold PR reviewers with
+`model_override: "mg:<group>"`, and the Round 1 Maintainer & leanness reviewer
+(on `thorough` and `critical`) with `model_override: "mg:review_maintainer"`.
 
 ## 1. Review round 1
 
