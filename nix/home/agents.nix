@@ -46,6 +46,12 @@ in {
     "lavish-kit/config.json".text = builtins.toJSON { createPr = [ "fish" "-c" "jprc $argv" "--" ]; };
     "rex/init.lua".source = ../../config/rex/init.lua;
   };
+  home.file = {
+    ".agents/skills/agy-orchestrator".source = ../../agents/agy-skills/agy-orchestrator;
+    ".agents/skills/jj".source = ../../agents/skills/jj;
+    ".agents/skills/jj-workspaces".source = ../../agents/skills/jj-workspaces;
+    ".agents/skills/jj-resolve-conflicts".source = ../../agents/skills/jj-resolve-conflicts;
+  };
   # Polytoken ignores symlinks at ~/.config/polytoken/AGENTS.md, so copy it as a 0600 regular file.
   home.activation.materializePolytokenAgentsMd = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     run mkdir -p "${config.xdg.configHome}/polytoken"
