@@ -45,4 +45,6 @@ home-manager switch --flake "path:$HOME/.config/nix/local#default"
 ## Version Control
 
 After committing, the current change should be empty.
-**Update the main bookmark** at the end: `jj bookmark set main -r @-`
+This repo uses git mostly for syncing and backup, so when done with the task,
+update the main bookmark and push: `jj bookmark set main -r @- && jj git push`.
+(If origin updated, `jj git fetch` and `jj rebase -d main@origin`, resolving any conflicts)
