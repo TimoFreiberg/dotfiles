@@ -11,7 +11,7 @@ markdown output to stdout. Reads the prompt from --prompt-file or stdin.
 Options:
   --cwd DIR           Working directory for polytoken (required)
   --model MODEL       Model or model group (default: $POLYTOKEN_REVIEW_MODEL or mg:review_thorough)
-  --max-turns N       Maximum tool turns (default: 40)
+  --max-turns N       Maximum tool turns (default: 500)
   --prompt-file PATH  Read prompt from PATH (use '-' or omit to read stdin)
   -h, --help          Show this help
 EOF
@@ -19,7 +19,7 @@ EOF
 
 cwd=
 model="${POLYTOKEN_REVIEW_MODEL:-mg:review_thorough}"
-max_turns=40
+max_turns=500
 prompt_file=
 
 while (($#)); do
