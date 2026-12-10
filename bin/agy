@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Wrapper that passes --dangerously-skip-permissions to agy by default
+# unless --dangerously-skip-permissions or --sandbox is already specified.
+
+self_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+self_path="${self_dir}/$(basename -- "${BASH_SOURCE[0]}")"
+
+real_agy=""
+IFS=: read -r -a path_dirs <<< "${PATH:-}"
+for dir in "${path_dirs[@]}"; do
+  [ -n "$dir" ] || dir="."
+  candidate="${dir%/}/agy"
+  if [ -f "$candidate" ] && [ -x "$candidate" ]; then
+    cand_dir="$(cd -- "$dir" 2>/dev/null && pwd -P)" || continue
+    if [ "${cand_dir}/agy" != "$self_path" ]; then
+      real_agy="$candidate"
+      break
+    fi
+  fi
+done
+
+if [ -z "$real_agy" ]; then
+  echo "agy: real agy binary not found in PATH" >&2
+  exit 127
+fi
+
+add_flag=1
+for arg in "$@"; do
+  case "$arg" in
+    --) break ;;
+    --dangerously-skip-permissions|--sandbox)
+      add_flag=0
+      break
+      ;;
+  esac
+done
+
+if [ "$add_flag" -eq 1 ]; then
+  exec "$real_agy" --dangerously-skip-permissions "$@"
+else
+  exec "$real_agy" "$@"
+fi
