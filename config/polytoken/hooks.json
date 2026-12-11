@@ -21,14 +21,6 @@
     }
   },
   {
-    "name": "lavish-plan-view",
-    "event": "pre_tool_use",
-    "matcher": "handoff_plan",
-    "handler": {
-      "bash": "\"$HOME/dotfiles/agents/hooks/lavish-plan-view\""
-    }
-  },
-  {
     "name": "ensure-plan-task-on-turn",
     "event": "pre_model_turn",
     "handler": {

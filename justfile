@@ -14,7 +14,3 @@ lint-fish:
 # Check flake outputs and cross-platform Home Manager evaluation
 nix-check:
     nix flake check
-
-# Test the plan-view hook with a stub command (no Lavish session)
-test-lavish-plan-view:
-    node --test agents/hooks/test/lavish-plan-view.test.mjs

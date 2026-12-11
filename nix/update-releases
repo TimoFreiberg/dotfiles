@@ -116,12 +116,6 @@ jcw_aarch64_darwin="$(lookup_sha256 "$jcw_sums" "jcw-$jcw_tag-aarch64-apple-darw
 jcw_aarch64_linux="$(lookup_sha256 "$jcw_sums" "jcw-$jcw_tag-aarch64-unknown-linux-gnu.tar.gz")"
 jcw_x86_64_linux="$(lookup_sha256 "$jcw_sums" "jcw-$jcw_tag-x86_64-unknown-linux-gnu.tar.gz")"
 
-lh_repo="TimoFreiberg/lavish-hub"
-lh_tag="$(latest_tag "$lh_repo")"
-lh_ver="${lh_tag#v}"
-lh_sums="$(curl -fsSL "https://github.com/$lh_repo/releases/download/$lh_tag/SHA256SUMS")"
-lh_sha256="$(lookup_sha256 "$lh_sums" "lavish-hub.tgz")"
-
 pt_ver="$(curl -fsSL "https://dl.polytoken.dev/channels.json" | jq -r '.channels.latest // empty')"
 if [[ -z "$pt_ver" ]]; then
   echo "Failed to resolve latest polytoken version from channels.json" >&2
@@ -145,8 +139,6 @@ jq -n \
   --arg jj_ad "$jj_aarch64_darwin" \
   --arg jj_al "$jj_aarch64_linux" \
   --arg jj_xl "$jj_x86_64_linux" \
-  --arg lh_ver "$lh_ver" \
-  --arg lh_sha "$lh_sha256" \
   --arg pt_ver "$pt_ver" \
   --arg pt_ad "$pt_aarch64_darwin" \
   --arg pt_al "$pt_aarch64_linux" \
@@ -167,10 +159,6 @@ jq -n \
         "aarch64-linux": $jj_al,
         "x86_64-linux": $jj_xl
       }
-    },
-    "lavish-hub": {
-      version: $lh_ver,
-      sha256: $lh_sha
     },
     polytoken: {
       version: $pt_ver,

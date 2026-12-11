@@ -305,7 +305,7 @@ echo "────────────────────────�
 
 set -l tools_to_check \
     atuin bat bun cargo cargo-binstall cargo-nextest cargo-sweep \
-    curl direnv eza fd fish fzf gh git home-manager jcw jj just lavish-axi lavish-hub nix nvim polytoken rg \
+    curl direnv eza fd fish fzf gh git home-manager jcw jj just lavish-axi nix nvim polytoken rg \
     rustc rustup shellcheck ssh starship tig tmux tokei trash uv zoxide zstd
 
 if test (uname -s) = Darwin

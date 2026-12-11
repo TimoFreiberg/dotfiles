@@ -15,10 +15,6 @@
       "x86_64-linux": "8b9f6a597d9c06a6e12cc4462438ce0b19c8bf493344423f8d66a099601ffd2e"
     }
   },
-  "lavish-hub": {
-    "version": "0.2.5",
-    "sha256": "44adff7c5cdebf6fa696ac6949a1963df0b923fdef9a8b676a5b317567327e05"
-  },
   "polytoken": {
     "version": "0.9.11",
     "sha256": {

@@ -84,32 +84,6 @@ in
       }
     else
       pkgs.jujutsu;
-  lavish-hub = pkgs.stdenvNoCC.mkDerivation {
-    pname = "lavish-hub";
-    version = releases."lavish-hub".version;
-    src = pkgs.fetchurl {
-      url = "https://github.com/TimoFreiberg/lavish-hub/releases/download/v${releases."lavish-hub".version}/lavish-hub.tgz";
-      sha256 = releases."lavish-hub".sha256;
-    };
-    nativeBuildInputs = [ pkgs.makeWrapper ];
-    dontConfigure = true;
-    dontBuild = true;
-    dontFixup = true;
-    installPhase = ''
-      runHook preInstall
-      mkdir -p "$out/lib/lavish-hub" "$out/bin"
-      cp -r . "$out/lib/lavish-hub/"
-      makeWrapper "${pkgs.nodejs}/bin/node" "$out/bin/lavish-hub" \
-        --add-flags "$out/lib/lavish-hub/bin/lavish-hub"
-      runHook postInstall
-    '';
-    meta = {
-      description = "Workspace review hub for Lavish artifacts and jj diffs";
-      homepage = "https://github.com/TimoFreiberg/lavish-hub";
-      license = pkgs.lib.licenses.mit;
-      mainProgram = "lavish-hub";
-    };
-  };
   lavish-axi = pkgs.buildNpmPackage {
     pname = "lavish-axi";
     version = (builtins.fromJSON (builtins.readFile ./lavish-axi/package.json)).version;

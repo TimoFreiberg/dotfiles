@@ -14,8 +14,7 @@ end with a report a follow-up session can act on without this transcript.
 ## 0. Setup
 
 1. Read the approved plan (or user task) once and extract: acceptance criteria,
-   stated priorities, non-goals, approved deferrals, `Human decisions`, and
-   `Unverified assumptions`.
+   stated priorities, non-goals, approved deferrals, and `Human decisions`.
 2. Choose the review tier by risk, not size, and state it with a one-line
    reason in your first message:
    - **routine** (`mg:review_routine`): local, low-risk, easy-to-see
@@ -87,19 +86,17 @@ Reviewer roles:
   reachable, and are acceptance criteria actually verified? Flag stubs, dead
   code, silently narrowed requirements, and unverified acceptance criteria.
 - **Maintainer & leanness** (fresh eyes; receives workspace path,
-  `<base>..<baseline>`, blocked scope, and **only** `Human decisions` and
-  `Unverified assumptions` — never the full plan or plan path): split output
-  into:
-  - **Actionable simplifications** (routed to repair): unnecessary machinery,
-    dead code, bespoke helpers that existing facilities can replace,
-    conflicting wiring, and tests that add no lasting confidence.
-  - **Maintainer notes** (report-only; never auto-implemented): mark each
-    `Unverified assumption` confirmed, refuted, or open with evidence; suggest
-    cleaner alternatives with `file:line` and tradeoffs (questioning choices
-    not in `Human decisions` first, and `Human decisions` only with genuinely
-    new post-implementation evidence); offer 0–3 one-sentence `Where next`
-    options. Post non-empty Maintainer notes visibly as soon as this reviewer
-    finishes without blocking repair.
+  `<base>..<baseline>`, blocked scope, and **only** `Human decisions` — never
+  the full plan or plan path): report:
+  - **Simplifications & improvements:** unnecessary machinery, dead code,
+    bespoke helpers that existing facilities can replace, conflicting wiring,
+    tests that add no lasting confidence, and cleaner alternatives with
+    `file:line` and tradeoffs (questioning choices not in `Human decisions`
+    first, and `Human decisions` only with genuinely new post-implementation
+    evidence).
+  - **Where next (0–3 one-sentence options):** post notable open questions,
+    `Human decisions` challenges, or `Where next` notes visibly as soon as
+    this reviewer finishes without blocking repair.
 
 ## 3. Repair and Re-review (max 2 rounds total)
 
@@ -108,11 +105,13 @@ same repair pass and never open a round by themselves.
 
 If Round 1 has any blocking findings:
 1. Launch one fresh `invoke_subagent(TypeName="self", Role="Repair Implementer",
-   ...)` with the plan/intent, workspace path, and all actionable findings
-   (Correctness findings + Actionable simplifications, never Maintainer notes).
-   It holds findings to the plan (rejecting unrequested scope unless it fixes a
-   real defect), fixes each or rebuts with evidence, re-runs targeted checks,
-   and commits (`<repair>`).
+   ...)` with the plan/intent, workspace path, and all in-scope actionable
+   findings (Correctness findings + Maintainer simplifications/improvements
+   that fit the plan's scope and non-goals without contradicting `Human
+   decisions`; leave `Where next` and out-of-scope suggestions for the
+   report). It holds findings to the plan (rejecting unrequested scope unless
+   it fixes a real defect), fixes each or rebuts with evidence, re-runs
+   targeted checks, and commits (`<repair>`).
 2. Run Round 2 `polytoken-review.sh` (using the same `--model` group) only for
    reviewer role(s) whose blocking findings were repaired (skip rebuttal-only
    rounds). Pass the Round 1 findings, the implementer's fixes and rebuttals,
@@ -162,7 +161,7 @@ Concise final message, omitting empty sections:
 6. **Unresolved findings:** pasteable block for a fresh session (plan path,
    base/final commit IDs, review tier, blocked scope, and each finding's id,
    severity, location, why unresolved, what to do, and evidence).
-7. **Maintainer notes:** `Unverified assumptions` status, simplifications, and
-   `Where next`.
+7. **Maintainer notes:** unapplied or out-of-scope improvements and `Where
+   next`.
 8. **Follow-up opportunities:** incidental out-of-scope issues only (short
    TODO-ready item with what, `file:line`, and evidence).
