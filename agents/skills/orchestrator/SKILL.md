@@ -17,7 +17,7 @@ Read the approved plan once and extract the review level (from its opening
 "Review artifacts:" line). Also extract the acceptance criteria, stated
 priorities, non-goals, approved deferrals, `Human decisions`, and `Unverified
 assumptions`, and pass them into relevant implementer and quality-gate
-handoffs. If no level is recorded, choose one per @skill:review-tiers and state
+handoffs. If no level is recorded, choose one per `review-tiers` and state
 it with a one-line reason in your first message.
 
 Record the base commit ID (not the jj change ID) before any implementation.
@@ -71,7 +71,7 @@ Classify every item from step 2's **Maintainer second-look** improvements and
     verify them.
   - Run one fresh reviewer (using step 2's review-level model group) on the
     folded-in diff, allowing **at most one repair pass** (and re-running
-    @skill:prose on touched files if edited). Never harvest a second round of
+    `prose` on touched files if edited). Never harvest a second round of
     suggestions from this review. If a blocking finding or check still fails
     after that repair pass, report it as unresolved rather than calling the
     result clean.
@@ -84,12 +84,12 @@ Classify every item from step 2's **Maintainer second-look** improvements and
     retarget the hub to the new final commit and refresh the PR draft if its
     claims changed.
 - **Park for later:** out-of-scope or deferred technical items with a concrete
-  next action and a real reason to revisit, recorded through @skill:note's
+  next action and a real reason to revisit, recorded through `note`'s
   per-repo cleanup card mode. Never turn a blocked decision or `Human
   decision` into a parked cleanup item.
 - **Drop (default):** speculative polish or anything without a concrete reason
   to revisit.
 
 Close with a brief summary of any **Additional in-scope changes** (with the
-updated final commit ID), any items parked via @skill:note, and any dropped
+updated final commit ID), any items parked via `note`, and any dropped
 suggestions.

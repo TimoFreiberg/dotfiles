@@ -22,7 +22,7 @@ subagent a short kebab-case name, and use `general-purpose` or
 tools.
 
 Agents that edit the same files at the same time need separate workspaces
-(@skill:jj-workspaces).
+(`jj-workspaces`).
 
 ## Brief each subagent with
 

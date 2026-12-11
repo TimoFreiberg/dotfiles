@@ -8,7 +8,7 @@ they need to know what they are approving and what the codebase will contain
 afterwards. Don't post comments, edit code, or give a merge verdict.
 
 Settle the scope first (PR URL, branch, or revset); ask if it's unclear.
-Check out someone else's PR in a jj workspace per @skill:jj-workspaces so
+Check out someone else's PR in a jj workspace per `jj-workspaces` so
 references point at real code, and remove the workspace when done. Read the
 stated intent if there is one (PR description, ticket, or plan), then
 dispatch two jobs in parallel with the scope, checkout, and stated intent.
@@ -48,7 +48,7 @@ change reviewed code or post comments. Treat brief annotations like "why?",
 checkout and update the artifact in place with concrete code evidence: answer
 directly (resuming the brief's writer with `resume_from` if available) without
 re-running the prose review loop unless the addition is substantial. Offer
-@skill:review-quiz for any part the operator wants to understand themselves.
+`review-quiz` for any part the operator wants to understand themselves.
 In-session, give the artifact path and review URL rather than repeating the
 report. If Lavish cannot open, say why and present the report in-session
 instead.

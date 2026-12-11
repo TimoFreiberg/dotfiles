@@ -152,7 +152,7 @@ from the level's round cap), holding them to the plan or stated intent as in
 step 1. If a repair changes more than the flagged lines (a design change or new
 code path), resume the cold reviewer once on the repair delta (passing its
 concrete `model` from `job_status`); mark anything still open `unresolved`. If
-repair edits files, re-run @skill:prose on the touched files as in step 4 and
+repair edits files, re-run `prose` on the touched files as in step 4 and
 update `<final>`.
 
 ### Commit reorganization (human-reviewed work only)
@@ -165,7 +165,7 @@ adding latency, overlap planning with Cold PR review:
   (or return `already atomic` to skip).
 - **After Cold PR review's repair (if any) settles `<final>`:** if
   reorganization is needed, run one implementer (`mg:implementer`) in a
-  temporary `jj` workspace (@skill:jj-workspaces) to apply that split (folding
+  temporary `jj` workspace (`jj-workspaces`) to apply that split (folding
   in any cold-review repair), write commit messages per `AGENTS.md`, verify
   each intermediate commit builds and
   `jj diff --from <old_final> --to <new_final>` is empty, and update `<final>`
@@ -178,7 +178,7 @@ condition as Cleanup; otherwise defer them and report why. Load `lavish`, make
 sure a hub is running for `<final>` (`--base <base>`), and use `<base>..<final>`
 with the plan or stated intent:
 
-- **PR description draft:** draft a Markdown PR description via @skill:prose
+- **PR description draft:** draft a Markdown PR description via `prose`
   from `<base>..<final>` and the plan or stated intent, preempting any
   cold-review `reader-question`s, write it outside the repo, and publish it via
   `lavish`.

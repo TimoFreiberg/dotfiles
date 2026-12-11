@@ -9,7 +9,7 @@ description: "Use when the operator says `note: …`, wants to park a session ne
 - **Global inbox:** `inbox` holds one absolute path (allowing a leading
   `$HOME/` or `~/`; expand only that prefix, never evaluate as shell code).
   If missing or invalid, ask for an existing inbox's path when interactive;
-  inside an autonomous run (e.g. @skill:orchestrator), skip cleanly, say why,
+  inside an autonomous run (e.g. `orchestrator`), skip cleanly, say why,
   and continue without blocking.
 - **Per-repo technical TODO directory:** `repo-todo-dir` holds one absolute
   directory path (same `$HOME/` or `~/` prefix rule). If absent, fall back to
@@ -41,7 +41,7 @@ if missing:
 
   Extract one succinct next action with enough task context to read later, not
   a handoff. Keep uncertainty or a paused idea open instead of turning it into
-  a commitment. Draft `<next action>` directly using @skill:prose in direct
+  a commitment. Draft `<next action>` directly using `prose` in direct
   mode (no subagent), keeping the operator scanning their inbox later in mind.
   The session ID is enough to recover full context through logs, so keep the
   line short—just enough to recognize the task.
@@ -49,7 +49,7 @@ if missing:
 ## Per-repo technical TODO (cleanup card)
 
 Use when asked to park deferred refactoring/cleanup ideas for a repo, or when
-invoked by @skill:orchestrator for out-of-scope follow-ups.
+invoked by `orchestrator` for out-of-scope follow-ups.
 
 Check `<repo-todo-dir>` for an existing cleanup card matching `<repo>` (e.g.
 `Cleanup*<repo>.md`) and append to it. If none exists, create

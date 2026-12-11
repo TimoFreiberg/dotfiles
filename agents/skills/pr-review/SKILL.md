@@ -16,12 +16,12 @@ to public comments unless explicitly asked.
    `gh`: `owner`, `repo`, `number`, `author.login`, `headRefOid`,
    `baseRefName`, `title`, `body`, and existing review threads/comments.
 2. If the PR author is the operator (`gh api user --jq .login`), mention
-   @skill:quality-gate as an alternative, but proceed if the operator wants
+   `quality-gate` as an alternative, but proceed if the operator wants
    `pr-review`.
 3. Note whether the operator indicated the high-level approach is accepted
    ("defects/mistakes only" mode).
 4. When a local clone exists, fetch the PR head with `jj` (`jj git fetch`) and
-   check out `headRefOid` in a temporary `jj` workspace (@skill:jj-workspaces)
+   check out `headRefOid` in a temporary `jj` workspace (`jj-workspaces`)
    so reviewers inspect real surrounding code without touching the operator's
    working copy; remove the workspace when done. If no local clone is
    available or the commit cannot be fetched locally, review from `gh pr diff`

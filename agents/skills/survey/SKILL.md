@@ -34,5 +34,5 @@ as this gets.
    an upstream dependency; assumptions; unknowns and how to settle them;
    slices, each a reviewable PR; a rough sense of size.
 
-Then hand off to @skill:task-ticket for the slices and @skill:plan-task for
+Then hand off to `task-ticket` for the slices and `plan-task` for
 the first slice.
