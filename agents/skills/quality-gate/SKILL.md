@@ -18,11 +18,10 @@ code yourself.
   message.
 - **Plan (optional):** when given an approved plan, extract its acceptance
   criteria, stated priorities, non-goals, approved deferrals, `Human
-  decisions`, `Unverified assumptions`, and `Review artifacts:` line (default
-  `none`). When run standalone without a plan, judge Correctness against the
-  commit messages and stated intent, skip the `Unverified assumptions` check in
-  Maintainer second-look, default `Review artifacts:` to `none` unless asked,
-  and note that no plan was provided in the report.
+  decisions`, and `Review artifacts:` line (default `none`). When run
+  standalone without a plan, judge Correctness against the commit messages and
+  stated intent, default `Review artifacts:` to `none` unless asked, and note
+  that no plan was provided in the report.
 - **Blocked scope (optional):** any planned work left unimplemented.
 
 Launch repair, cleanup, and reorganization implementers with
@@ -49,21 +48,18 @@ parallel with the level's Correctness count):
   checks as appropriate.
 - **Maintainer & leanness** (read-only, fresh eyes; receives repo access,
   `<base>..<baseline>`, any blocked scope, and only the plan's `Human
-  decisions` and `Unverified assumptions` sections when present — never the
-  full plan or plan path): report:
+  decisions` section when present — never the full plan or plan path): report:
   - **Simplifications & improvements:** unnecessary machinery, dead code,
     bespoke helpers that existing facilities can replace, conflicting wiring,
     tests that add no lasting confidence, and fresh-eyes ways to make the
     change simpler or cleaner (citing `file:line` and tradeoffs; question
     choices not in `Human decisions` first, and `Human decisions` only with
     genuinely new post-implementation evidence).
-  - **Assumptions & outlook:** mark each `Unverified assumption` confirmed,
-    refuted, or still open with evidence (skip when no plan was provided), and
-    offer 0–3 one-sentence `Where next` options. As soon as this reviewer
-    finishes with notable open questions, `Human decisions` challenges, or
-    `Where next` notes, post them in a visible message and call
-    `conversation_update` so the operator can chime in while repair continues
-    (don't block waiting for a reply).
+  - **Where next (0–3 one-sentence options):** post notable open questions,
+    `Human decisions` challenges, or `Where next` notes in a visible message
+    and call `conversation_update` as soon as this reviewer finishes so the
+    operator can chime in while repair continues (don't block waiting for a
+    reply).
 
 Repair implementers hold actionable findings to the plan or stated intent: a
 finding that asks for unrequested scope (a feature, workaround, or test coverage
@@ -78,10 +74,10 @@ intact does not need approval.
 Blocking means critical or high. One repair implementer gets the plan (or
 stated intent) and all in-scope actionable findings (Correctness findings plus
 Maintainer simplifications/improvements that fit the plan's scope and
-non-goals without contradicting `Human decisions`; leave `Unverified
-assumptions`, `Where next`, and out-of-scope suggestions for the report). It
-fixes each or rebuts it with evidence. Medium and low findings are handled in
-the same pass and never open a round by themselves.
+non-goals without contradicting `Human decisions`; leave `Where next` and
+out-of-scope suggestions for the report). It fixes each or rebuts it with
+evidence. Medium and low findings are handled in the same pass and never open
+a round by themselves.
 
 Then resume each reviewer whose findings were repaired (`resume_from`) with the
 repair delta (`jj diff --git --from <previous> --to <repair>`) and the
@@ -173,15 +169,13 @@ adding latency, overlap planning with Cold PR review:
 
 ## 6. Review artifacts
 
-Skip if none are requested. Generate and publish them only under the same
-condition as Cleanup; otherwise defer them and report why. Load `lavish`, make
-sure a hub is running for `<final>` (`--base <base>`), and use `<base>..<final>`
-with the plan or stated intent:
+Skip if none are requested. Generate them only under the same condition as
+Cleanup; otherwise defer them and report why.
 
-- **PR description draft:** draft a Markdown PR description via `prose`
-  from `<base>..<final>` and the plan or stated intent, preempting any
-  cold-review `reader-question`s, write it outside the repo, and publish it via
-  `lavish`.
+- **PR description draft:** draft a Markdown PR description via `prose` from
+  `<base>..<final>` and the plan or stated intent, preempting any cold-review
+  `reader-question`s, and write it to a Markdown file in the session scratch
+  directory.
 
 ## 7. Report
 
@@ -199,7 +193,7 @@ message), omitting empty sections:
 5. **Verification:** lasting tests and one-off checks for each acceptance
    criterion, with commands and results. Name any unverified criterion,
    temporary tests or artifacts removed, and cleanup deferred with the reason.
-6. **Review artifacts:** hub URL and artifact paths (or why deferred).
+6. **Review artifacts:** scratch file path(s) (or why deferred).
 7. **Rebuttals:** each with one-line evidence, so the operator can overrule.
 8. **Unresolved findings**, as a block pasteable into a fresh session: plan
    path (if any), final and base commit IDs, review level, any blocked decision
@@ -207,9 +201,8 @@ message), omitting empty sections:
    unresolved, what to do, and evidence.
 9. **Reader questions:** cold-review `reader-question`s, noting any preempted
    in the PR description draft.
-10. **Maintainer second-look:** `Unverified assumptions` status,
-    unapplied or out-of-scope improvements, and `Where next`, omitting empty
-    subsections.
+10. **Maintainer second-look:** unapplied or out-of-scope improvements and
+    `Where next`, omitting empty subsections.
 11. **Follow-up opportunities:** include only incidental out-of-scope issues
     reported by implementers or reviewers. Do not search for, investigate, or
     fix them. Write each as a short, quoted, TODO-ready paragraph with what,

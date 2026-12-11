@@ -23,7 +23,7 @@ invariants and an independently reviewable commit sequence. If the project's
 human code-review artifacts while keeping planning, tests, correctness review,
 and product/architecture artifacts. Otherwise, ask whether the work is headed
 for human review or a PR and which review artifacts to generate at the
-end—suggesting a Markdown PR description draft in the hub—and record the choice
+end—suggesting a Markdown PR description draft—and record the choice
 as a "Review artifacts:" line (`none` if declined).
 Carry any stated priorities into the plan
 so implementers and reviewers preserve them. Ask when competing priorities
@@ -44,12 +44,9 @@ verification. If temporary tests are added to the repository, identify them in
 the plan and remove them after review, then verify the final deliverable with
 the retained checks.
 
-Include two short sections (write `none` when empty) so downstream passes
-know what carries operator authority:
-
-- `Human decisions`: choices the operator explicitly made or confirmed.
-- `Unverified assumptions`: assumptions not worth checking before
-  implementation, each with what would confirm or refute it.
+Include a short `Human decisions` section (write `none` when empty) listing
+choices the operator explicitly made or confirmed, so downstream passes know
+what carries operator authority.
 
 Run `plan-reviewer` with `model_override: "mg:review_thorough"`, and ask it
 to flag unnecessary machinery already in the plan, not just missing pieces,
