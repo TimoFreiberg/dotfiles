@@ -55,17 +55,17 @@ parallel with the level's Correctness count):
     dead code, bespoke helpers that existing facilities can replace,
     conflicting wiring, and tests that add no lasting confidence. Name what can
     be deleted or simplified.
-  - **Maintainer notes** (report-only; never auto-implemented): mark each
-    `Unverified assumption` confirmed, refuted, or still open with evidence
-    (skip when no plan was provided); ask with fresh eyes whether we can
-    improve this, make it simpler, or get the same result more cleanly (citing
-    `file:line` and tradeoffs, questioning choices not in `Human decisions`
-    first, and `Human decisions` only with genuinely new post-implementation
-    evidence); and offer 0–3 one-sentence `Where next` options. As soon as
-    this reviewer finishes with non-empty Maintainer notes, post them
-    immediately in a visible message and call `conversation_update` so the
-    operator can chime in while repair and verification continue (don't block
-    waiting for a reply).
+  - **Maintainer notes** (returned to the caller; not routed to step 2
+    repair): mark each `Unverified assumption` confirmed, refuted, or still
+    open with evidence (skip when no plan was provided); ask with fresh eyes
+    whether we can improve this, make it simpler, or get the same result more
+    cleanly (citing `file:line` and tradeoffs, questioning choices not in
+    `Human decisions` first, and `Human decisions` only with genuinely new
+    post-implementation evidence); and offer 0–3 one-sentence `Where next`
+    options. As soon as this reviewer finishes with non-empty Maintainer
+    notes, post them immediately in a visible message and call
+    `conversation_update` so the operator can chime in while repair and
+    verification continue (don't block waiting for a reply).
 
 Repair implementers hold actionable findings to the plan or stated intent: a
 finding that asks for unrequested scope (a feature, workaround, or test coverage
@@ -185,12 +185,11 @@ with the plan or stated intent:
 
 ## 7. Report
 
-Final message, omitting empty sections:
+Return this report to the caller (when running standalone, this is your final
+message), omitting empty sections:
 
 1. **Outcome:** complete, complete with unresolved findings, partially
-   complete (blocked), or blocked. When running standalone with outcome
-   `complete` (no unresolved findings and no blocked decision), close with
-   `No required fixes; safe to stop.`
+   complete (blocked), or blocked.
 2. **What changed:** short summary, base and final commit IDs.
 3. **Blocked decision:** the bounded decision the operator must make and
    what remains unimplemented.
@@ -213,4 +212,5 @@ Final message, omitting empty sections:
 11. **Follow-up opportunities:** include only incidental out-of-scope issues
     reported by implementers or reviewers. Do not search for, investigate, or
     fix them. Write each as a short, quoted, TODO-ready paragraph with what,
-    where (`file:line` or symbol), and evidence. Do not create a note.
+    where (`file:line` or symbol), and evidence, returned for the caller to
+    decide.
