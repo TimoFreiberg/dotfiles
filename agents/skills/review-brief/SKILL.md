@@ -1,6 +1,6 @@
 ---
 name: review-brief
-description: "Use when the operator needs to sign off on a change they didn't write line by line: their own branch before opening a PR, or someone else's PR"
+description: "Use when the operator wants a Lavish walkthrough to understand and sign off on a change they didn't write line by line (their own branch or someone else's PR); use pr-review when drafting pending GitHub PR review comments for an author."
 ---
 
 Prepare the operator to sign off on a change. They don't read every line;

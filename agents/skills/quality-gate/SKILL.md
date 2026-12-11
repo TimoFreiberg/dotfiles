@@ -188,7 +188,9 @@ with the plan or stated intent:
 Final message, omitting empty sections:
 
 1. **Outcome:** complete, complete with unresolved findings, partially
-   complete (blocked), or blocked.
+   complete (blocked), or blocked. When running standalone with outcome
+   `complete` (no unresolved findings and no blocked decision), close with
+   `No required fixes; safe to stop.`
 2. **What changed:** short summary, base and final commit IDs.
 3. **Blocked decision:** the bounded decision the operator must make and
    what remains unimplemented.

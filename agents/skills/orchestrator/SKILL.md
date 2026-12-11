@@ -53,3 +53,34 @@ committed, skip step 2 and go straight to the report in @skill:quality-gate
 Load and run @skill:quality-gate on `<base>..<baseline>`, passing the plan
 path, review level, requested review artifacts, implementer verification
 results, and any blocked scope left unimplemented.
+
+## 3. Triage follow-ups
+
+Run this step only when step 2 finished with no unresolved critical/high
+findings and no blocked decision; otherwise stop after step 2's report.
+
+Classify every item from step 2's **Maintainer second-look** improvements and
+**Follow-up opportunities** into one of three buckets:
+
+- **Fold in now (at most one extra batch per orchestration):** only items that
+  remove a concrete failure mode or maintenance cost, are low-risk, stay
+  within files/areas the plan already touches and its non-goals, and do not
+  contradict `Human decisions`.
+  - Run one implementer (`model_override: "mg:implementer"`) to apply and
+    verify them in a **separate `jj` change** on top of step 2's `<final>` so
+    the batch can be reverted in one command.
+  - Run one fresh reviewer (at the plan's review level) on the folded-in diff,
+    allowing **at most one repair pass** (and re-running @skill:prose on
+    touched files if edited). Never harvest a second round of suggestions from
+    this review. If a blocking finding or check still fails after that repair
+    pass, report it as unresolved rather than calling the result clean.
+- **Park for later:** out-of-scope or deferred technical items that have a
+  concrete next action and a real reason to revisit. Record them through
+  @skill:note using its per-repo technical TODO (cleanup card) mode. Never
+  turn a blocked decision or `Human decision` into a parked cleanup item.
+- **Drop (default):** speculative polish or anything without a concrete reason
+  to revisit.
+
+Close with a brief summary of any **Additional in-scope changes** (with the
+updated final commit ID), any items parked via @skill:note, and any dropped
+suggestions.
