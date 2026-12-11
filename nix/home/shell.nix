@@ -50,6 +50,7 @@ in
       vimup = "nvim +PlugClean +PlugInstall +PlugUpdate";
       tp = "trash"; t = "tmux"; v = "vim"; c = "cargo"; tn = "tmux-new"; pt = "polytoken-wrap";
       ptc = "polytoken-wrap continue"; ptn = "polytoken-wrap new";
+      ptr = "polytoken-remote"; ptrc = "polytoken-remote continue"; ptrn = "polytoken-remote new";
       gl = "git log"; gs = "git status --short"; gss = "git status"; ga = "git add";
       gai = "git add --interactive"; gps = "git push"; gpl = "git pull"; gf = "git fetch";
       gc = "git commit --verbose"; gca = "git commit --all --verbose";
