@@ -1,6 +1,6 @@
 ---
 name: quality-gate
-description: "Use when running structured review, bounded repair, prose polish, and end-of-run checks on a change range (invoked by orchestrator after implementation, or standalone after direct coding)."
+description: "Reviews a diff and fixes any findings to ensure a high quality"
 ---
 
 # Quality Gate
@@ -50,22 +50,20 @@ parallel with the level's Correctness count):
 - **Maintainer & leanness** (read-only, fresh eyes; receives repo access,
   `<base>..<baseline>`, any blocked scope, and only the plan's `Human
   decisions` and `Unverified assumptions` sections when present — never the
-  full plan or plan path): split output into two buckets:
-  - **Actionable simplifications** (routed to repair): unnecessary machinery,
-    dead code, bespoke helpers that existing facilities can replace,
-    conflicting wiring, and tests that add no lasting confidence. Name what can
-    be deleted or simplified.
-  - **Maintainer notes** (returned to the caller; not routed to step 2
-    repair): mark each `Unverified assumption` confirmed, refuted, or still
-    open with evidence (skip when no plan was provided); ask with fresh eyes
-    whether we can improve this, make it simpler, or get the same result more
-    cleanly (citing `file:line` and tradeoffs, questioning choices not in
-    `Human decisions` first, and `Human decisions` only with genuinely new
-    post-implementation evidence); and offer 0–3 one-sentence `Where next`
-    options. As soon as this reviewer finishes with non-empty Maintainer
-    notes, post them immediately in a visible message and call
-    `conversation_update` so the operator can chime in while repair and
-    verification continue (don't block waiting for a reply).
+  full plan or plan path): report:
+  - **Simplifications & improvements:** unnecessary machinery, dead code,
+    bespoke helpers that existing facilities can replace, conflicting wiring,
+    tests that add no lasting confidence, and fresh-eyes ways to make the
+    change simpler or cleaner (citing `file:line` and tradeoffs; question
+    choices not in `Human decisions` first, and `Human decisions` only with
+    genuinely new post-implementation evidence).
+  - **Assumptions & outlook:** mark each `Unverified assumption` confirmed,
+    refuted, or still open with evidence (skip when no plan was provided), and
+    offer 0–3 one-sentence `Where next` options. As soon as this reviewer
+    finishes with notable open questions, `Human decisions` challenges, or
+    `Where next` notes, post them in a visible message and call
+    `conversation_update` so the operator can chime in while repair continues
+    (don't block waiting for a reply).
 
 Repair implementers hold actionable findings to the plan or stated intent: a
 finding that asks for unrequested scope (a feature, workaround, or test coverage
@@ -78,10 +76,12 @@ intact does not need approval.
 ## 2. Repair and verify
 
 Blocking means critical or high. One repair implementer gets the plan (or
-stated intent) and all actionable findings (Correctness findings plus
-Actionable simplifications, never Maintainer notes); it fixes each or rebuts it
-with evidence. Medium and low findings are handled in the same pass and never
-open a round by themselves.
+stated intent) and all in-scope actionable findings (Correctness findings plus
+Maintainer simplifications/improvements that fit the plan's scope and
+non-goals without contradicting `Human decisions`; leave `Unverified
+assumptions`, `Where next`, and out-of-scope suggestions for the report). It
+fixes each or rebuts it with evidence. Medium and low findings are handled in
+the same pass and never open a round by themselves.
 
 Then resume each reviewer whose findings were repaired (`resume_from`) with the
 repair delta (`jj diff --git --from <previous> --to <repair>`) and the
@@ -208,7 +208,8 @@ message), omitting empty sections:
 9. **Reader questions:** cold-review `reader-question`s, noting any preempted
    in the PR description draft.
 10. **Maintainer second-look:** `Unverified assumptions` status,
-    improvements/simplifications, and `Where next`, omitting empty subsections.
+    unapplied or out-of-scope improvements, and `Where next`, omitting empty
+    subsections.
 11. **Follow-up opportunities:** include only incidental out-of-scope issues
     reported by implementers or reviewers. Do not search for, investigate, or
     fix them. Write each as a short, quoted, TODO-ready paragraph with what,
