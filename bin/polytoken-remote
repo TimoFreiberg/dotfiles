@@ -1,0 +1,752 @@
+#!/usr/bin/env python3
+"""Run stock local Polytoken TUI against remote Linux daemons over Rex.
+
+Subcommands:
+  new [remote-project-dir]   Start a new remote daemon and attach locally
+  continue [session-id]      Pick (via fzf) or specify a remote session to attach/resume
+  sync [session-id]          Superset-sync remote session logs to local remote-sessions-v1/
+  list                       List remote sessions and their live/stopped status
+"""
+
+import argparse
+import ctypes
+import json
+import os
+import platform
+import re
+import secrets
+import shlex
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz"
+DAEMONS_REX_SESSION = "pt-daemons"
+FULL_SYNC_INTERVAL_SECS = 3600
+
+
+def xdg_data_home() -> Path:
+    return Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+
+
+def remote_archive_root(host_slug: str) -> Path:
+    return xdg_data_home() / "polytoken" / "remote-sessions-v1" / host_slug
+
+
+def host_slug_from_server(server: str) -> str:
+    s = re.sub(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", "", server)
+    if "@" in s:
+        s = s.split("@", 1)[1]
+    s = s.split("/", 1)[0]
+    s = s.split(":", 1)[0]
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", s).strip("._-")
+    return slug or "remote"
+
+
+def discover_rex_servers() -> list[str]:
+    candidates = [
+        Path.home() / "Library" / "Application Support" / "rex" / "host-endpoints.json",
+        xdg_data_home() / "rex" / "host-endpoints.json",
+    ]
+    servers: list[str] = []
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            data = json.loads(path.read_text())
+        except Exception:
+            continue
+        for key in (data.get("ssh_sockets") or {}).keys():
+            if key not in servers:
+                servers.append(key)
+        for key in (data.get("hosts") or {}).keys():
+            if key not in servers:
+                servers.append(key)
+    return servers
+
+
+def resolve_server(explicit: Optional[str]) -> str:
+    if explicit:
+        return explicit
+    env_server = os.environ.get("POLYTOKEN_REMOTE_SERVER")
+    if env_server:
+        return env_server
+    servers = discover_rex_servers()
+    if len(servers) == 1:
+        return servers[0]
+    if len(servers) > 1 and shutil.which("fzf"):
+        proc = subprocess.run(
+            ["fzf", "--prompt", "Rex server> ", "--height", "40%", "--reverse"],
+            input="\n".join(servers) + "\n",
+            text=True,
+            stdout=subprocess.PIPE,
+        )
+        choice = proc.stdout.strip()
+        if proc.returncode == 0 and choice:
+            return choice
+        sys.exit(1)
+    sys.exit(
+        "No Rex server specified. Pass -S/--server <rex-server> or set POLYTOKEN_REMOTE_SERVER."
+    )
+
+
+def generate_session_id() -> str:
+    """Generate a valid Polytoken session ID (<6 Crockford base32 chars>-<4 chars>)."""
+    # Use epoch seconds modulo 32^6 for a monotonically increasing 6-char Crockford prefix.
+    ts = int(time.time()) % (32**6)
+    prefix_chars = []
+    for _ in range(6):
+        prefix_chars.append(CROCKFORD[ts & 31])
+        ts >>= 5
+    prefix = "".join(reversed(prefix_chars))
+    suffix = "".join(secrets.choice("abcdefghijklmnopqrstuvwxyz") for _ in range(4))
+    return f"{prefix}-{suffix}"
+
+
+def get_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def get_process_start_token(pid: int) -> Optional[int]:
+    if platform.system() != "Darwin":
+        return None
+    try:
+        libproc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+        buf = ctypes.create_string_buffer(136)
+        ret = libproc.proc_pidinfo(pid, 3, 0, buf, 136)
+        if ret <= 0:
+            return None
+        sec, usec = struct.unpack_from("<QQ", buf.raw, 120)
+        return sec * 1_000_000 + usec
+    except Exception:
+        return None
+
+
+def rex(server: str, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["rex", "-S", server, *args],
+        check=check,
+        capture_output=True,
+        text=True,
+    )
+
+
+def ensure_daemons_rex_session(server: str) -> None:
+    """Ensure the remote `pt-daemons` Rex session exists (idempotent)."""
+    res = rex(server, "ls", check=False)
+    if res.returncode == 0:
+        for line in res.stdout.splitlines()[1:]:
+            cols = line.split()
+            if cols and cols[0] == DAEMONS_REX_SESSION:
+                return
+    rex(
+        server,
+        "new",
+        DAEMONS_REX_SESSION,
+        "--",
+        "sh",
+        "-c",
+        "echo 'polytoken-remote daemon host session'; exec sleep infinity",
+        check=False,
+    )
+
+
+def run_remote_oneshot_json(server: str, python_code: str, label: str = "pt-helper") -> Any:
+    """Run a short Python snippet on the remote host via Rex and copy back its JSON output."""
+    ensure_daemons_rex_session(server)
+    nonce = secrets.token_hex(8)
+    remote_out = f"/tmp/pt-remote-{nonce}.json"
+    # Wrap python_code so it writes its JSON output to remote_out atomically.
+    wrapper = (
+        f"python3 -c {shlex.quote(python_code)} > {shlex.quote(remote_out + '.tmp')} "
+        f"&& mv {shlex.quote(remote_out + '.tmp')} {shlex.quote(remote_out)}"
+    )
+    run_res = rex(
+        server,
+        "run",
+        "-s",
+        DAEMONS_REX_SESSION,
+        "--focus=false",
+        "--label",
+        label,
+        "--wait",
+        "--",
+        "sh",
+        "-c",
+        wrapper,
+        check=False,
+    )
+    if run_res.returncode != 0:
+        raise RuntimeError(
+            f"Remote helper failed (rc={run_res.returncode}): {run_res.stderr.strip()}"
+        )
+
+    with tempfile.TemporaryDirectory(prefix="pt-remote-json-") as tmpdir:
+        local_out = Path(tmpdir) / "out.json"
+        cp_res = rex(server, "cp", f":{remote_out}", str(local_out), check=False)
+        # Best-effort remote cleanup of temp file in background-ish fire-and-forget.
+        rex(
+            server,
+            "run",
+            "-s",
+            DAEMONS_REX_SESSION,
+            "--focus=false",
+            "--",
+            "rm",
+            "-f",
+            remote_out,
+            f"{remote_out}.tmp",
+            check=False,
+        )
+        if cp_res.returncode != 0 or not local_out.is_file():
+            raise RuntimeError(f"Failed to fetch remote helper output: {cp_res.stderr.strip()}")
+        return json.loads(local_out.read_text())
+
+
+REMOTE_CATALOG_PY = r"""
+import json, os, sys
+from pathlib import Path
+
+base = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share")) / "polytoken" / "sessions-v1"
+items = []
+if base.is_dir():
+    for entry in base.iterdir():
+        if not entry.is_dir():
+            continue
+        sess_file = entry / "session.json"
+        if not sess_file.is_file():
+            continue
+        try:
+            sess = json.loads(sess_file.read_text())
+        except Exception:
+            continue
+        parent = sess.get("parent_session_id") or {}
+        if isinstance(parent, dict) and parent.get("kind", "standalone") != "standalone":
+            continue
+        rec = None
+        live = False
+        rec_file = entry / "record.json"
+        if rec_file.is_file():
+            try:
+                rec = json.loads(rec_file.read_text())
+                pid = rec.get("pid")
+                if isinstance(pid, int) and pid > 1:
+                    try:
+                        os.kill(pid, 0)
+                        stat_path = Path(f"/proc/{pid}/stat")
+                        if stat_path.is_file():
+                            state = stat_path.read_text().rsplit(")", 1)[-1].split()[0]
+                            live = state != "Z"
+                        else:
+                            live = True
+                    except OSError:
+                        live = False
+            except Exception:
+                rec = None
+        fmt = None
+        fmt_file = entry / "format.json"
+        if fmt_file.is_file():
+            try:
+                fmt = json.loads(fmt_file.read_text())
+            except Exception:
+                pass
+        log_file = entry / "log.jsonl"
+        log_size = log_file.stat().st_size if log_file.is_file() else 0
+        items.append({
+            "session_id": sess.get("session_id") or entry.name,
+            "project_path": sess.get("project_path") or "",
+            "created_at": sess.get("created_at") or "",
+            "last_activity_at": sess.get("last_activity_at") or sess.get("created_at") or "",
+            "title": (rec or {}).get("session_title") or sess.get("session_title") or "",
+            "preview": (sess.get("last_user_message_preview") or "").replace("\n", " ").strip(),
+            "model": (rec or {}).get("model") or sess.get("initial_model_name") or "",
+            "live": live,
+            "record": rec,
+            "session": sess,
+            "format": fmt,
+            "log_size": log_size,
+            "remote_dir": str(entry),
+        })
+
+items.sort(key=lambda x: x["last_activity_at"], reverse=True)
+print(json.dumps({"home": str(Path.home()), "sessions": items}))
+"""
+
+
+def fetch_remote_catalog(server: str) -> dict[str, Any]:
+    return run_remote_oneshot_json(server, REMOTE_CATALOG_PY, label="pt-catalog")
+
+
+def format_age(iso_ts: str) -> str:
+    if not iso_ts:
+        return "unknown"
+    try:
+        dt = datetime.fromisoformat(iso_ts.replace("Z", "+00:00"))
+        delta = max(0, int((datetime.now(timezone.utc) - dt).total_seconds()))
+        if delta < 60:
+            return f"{delta}s ago"
+        if delta < 3600:
+            return f"{delta // 60}m ago"
+        if delta < 86400:
+            return f"{delta // 3600}h ago"
+        return f"{delta // 86400}d ago"
+    except Exception:
+        return iso_ts[:16]
+
+
+def pick_session_fzf(sessions: list[dict[str, Any]], host_slug: str) -> Optional[dict[str, Any]]:
+    if not sessions:
+        print(f"No sessions found on {host_slug}.", file=sys.stderr)
+        return None
+    if not shutil.which("fzf"):
+        sys.exit("fzf is required for interactive `continue`; pass a session ID or install fzf.")
+
+    lines = []
+    by_id: dict[str, dict[str, Any]] = {}
+    for item in sessions:
+        sid = item["session_id"]
+        by_id[sid] = item
+        status = "LIVE" if item["live"] else "STOP"
+        age = format_age(item["last_activity_at"])
+        proj = Path(item["project_path"]).name if item["project_path"] else "?"
+        summary = item["preview"] or item["title"] or "(no messages)"
+        summary = summary[:90]
+        # Tab-delimited so preview can unpack fields cleanly without extra shell lookups.
+        detail = (
+            f"Session:  {sid}\\n"
+            f"Status:   {'LIVE (will attach)' if item['live'] else 'STOPPED (will resume)'}\\n"
+            f"Project:  {item['project_path']}\\n"
+            f"Model:    {item['model']}\\n"
+            f"Activity: {item['last_activity_at']} ({age})\\n"
+            f"Log size: {item['log_size']} bytes\\n"
+            f"Preview:  {item['preview'] or item['title']}"
+        )
+        display = f"[{status:<4}] {age:>8}  {sid:<12}  {proj:<18}  {summary}"
+        lines.append(f"{sid}\t{display}\t{detail}")
+
+    proc = subprocess.run(
+        [
+            "fzf",
+            "--delimiter",
+            "\t",
+            "--with-nth",
+            "2",
+            "--prompt",
+            f"polytoken ({host_slug})> ",
+            "--header",
+            "Select a remote session (LIVE attaches immediately, STOP resumes daemon)",
+            "--preview",
+            "printf '%b\\n' {3}",
+            "--preview-window",
+            "down:8:wrap",
+            "--reverse",
+        ],
+        input="\n".join(lines) + "\n",
+        text=True,
+        stdout=subprocess.PIPE,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return None
+    chosen_id = proc.stdout.strip().split("\t", 1)[0]
+    return by_id.get(chosen_id)
+
+
+def start_remote_daemon(
+    server: str,
+    session_id: str,
+    project_dir: str,
+    resume: bool,
+) -> tuple[dict[str, Any], dict[str, Any], Optional[dict[str, Any]], Optional[dict[str, Any]]]:
+    """Start (or resume) a headless polytoken daemon on the remote host inside pt-daemons.
+
+    Returns (cred_data, record_json, session_json, format_json).
+    """
+    ensure_daemons_rex_session(server)
+    cred_data = {
+        "version": 1,
+        "kind": "polytoken-daemon-credential",
+        "token": secrets.token_urlsafe(32),
+    }
+
+    # Write credential file via rex cp so the token never appears in shell argv or terminal scrollback.
+    remote_cred_dir = f".local/share/polytoken/remote-creds/{session_id}"
+    remote_cred_rel = f"{remote_cred_dir}/credential.json"
+    rex(
+        server,
+        "run",
+        "-s",
+        DAEMONS_REX_SESSION,
+        "--focus=false",
+        "--wait",
+        "--",
+        "sh",
+        "-c",
+        f'mkdir -p "$HOME/{remote_cred_dir}" && chmod 700 "$HOME/{remote_cred_dir}"',
+    )
+    with tempfile.TemporaryDirectory(prefix="pt-remote-cred-") as tmpdir:
+        tmp_cred = Path(tmpdir) / "credential.json"
+        tmp_cred.write_text(json.dumps(cred_data))
+        os.chmod(tmp_cred, 0o600)
+        rex(server, "cp", str(tmp_cred), f":{remote_cred_rel}")
+
+    resume_flags = "--resume " if resume else ""
+    remote_cmd = (
+        f'cred="$HOME/{remote_cred_rel}"; '
+        f'proj={shlex.quote(project_dir)}; '
+        f'[ -n "$proj" ] || proj="$HOME"; '
+        f'exec polytoken daemon --harness-type tui '
+        f'{resume_flags}'
+        f'--project-dir "$proj" '
+        f'--session-id {shlex.quote(session_id)} '
+        f'--credential-file "$cred"'
+    )
+    rex(
+        server,
+        "run",
+        "-s",
+        DAEMONS_REX_SESSION,
+        "--focus=false",
+        "--label",
+        f"pt-{session_id}",
+        "--",
+        "sh",
+        "-c",
+        remote_cmd,
+    )
+
+    # Wait on the remote host for record.json to appear with our newly launched daemon,
+    # then return record.json + session.json + format.json in a single round-trip.
+    wait_py = f"""
+import json, os, sys, time
+from pathlib import Path
+
+base = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share")) / "polytoken" / "sessions-v1" / {json.dumps(session_id)}
+rec_file = base / "record.json"
+expected_cred = str(Path.home() / {json.dumps(remote_cred_rel)})
+for _ in range(120):
+    if rec_file.is_file():
+        try:
+            rec = json.loads(rec_file.read_text())
+            if rec.get("credential_file_path") == expected_cred and rec.get("port"):
+                sess = json.loads((base / "session.json").read_text()) if (base / "session.json").is_file() else None
+                fmt = json.loads((base / "format.json").read_text()) if (base / "format.json").is_file() else None
+                print(json.dumps({{"record": rec, "session": sess, "format": fmt}}))
+                sys.exit(0)
+        except Exception:
+            pass
+    time.sleep(0.15)
+sys.exit("Timed out waiting for remote polytoken daemon record.json")
+"""
+    meta = run_remote_oneshot_json(server, wait_py, label="pt-wait")
+    return cred_data, meta["record"], meta.get("session"), meta.get("format")
+
+
+def sync_session_superset(server: str, host_slug: str, session_id: str, quiet: bool = False) -> bool:
+    """Sync one remote session dir into remote-sessions-v1/<host>/<id> without deleting local files."""
+    archive_dir = remote_archive_root(host_slug) / session_id
+    archive_dir.parent.mkdir(parents=True, exist_ok=True)
+    remote_src = f":.local/share/polytoken/sessions-v1/{session_id}"
+    res = rex(server, "cp", "-r", remote_src, str(archive_dir), check=False)
+    if res.returncode != 0:
+        if not quiet:
+            print(
+                f"Warning: failed to sync session {session_id}: {res.stderr.strip()}",
+                file=sys.stderr,
+            )
+        return False
+    # Never leave bearer tokens in the read-only log archive.
+    archived_cred = archive_dir / "credential.json"
+    if archived_cred.exists():
+        try:
+            archived_cred.unlink()
+        except OSError:
+            pass
+    return True
+
+
+def sync_all_superset(server: str, host_slug: str, quiet: bool = False) -> int:
+    """Ensure local remote-sessions-v1/<host>/ is a superset of all remote sessions."""
+    catalog = fetch_remote_catalog(server)
+    sessions = catalog.get("sessions") or []
+    archive_root = remote_archive_root(host_slug)
+    archive_root.mkdir(parents=True, exist_ok=True)
+
+    synced = 0
+    for item in sessions:
+        sid = item["session_id"]
+        local_dir = archive_root / sid
+        local_log = local_dir / "log.jsonl"
+        local_sess = local_dir / "session.json"
+        needs_sync = not local_dir.is_dir() or not local_sess.is_file()
+        if not needs_sync:
+            local_size = local_log.stat().st_size if local_log.is_file() else 0
+            if item["log_size"] > local_size:
+                needs_sync = True
+            else:
+                try:
+                    local_meta = json.loads(local_sess.read_text())
+                    if (local_meta.get("last_activity_at") or "") < (item["last_activity_at"] or ""):
+                        needs_sync = True
+                except Exception:
+                    needs_sync = True
+        if needs_sync:
+            if not quiet:
+                print(f"Syncing {host_slug}/{sid}...", file=sys.stderr)
+            if sync_session_superset(server, host_slug, sid, quiet=quiet):
+                synced += 1
+
+    marker = archive_root / ".last-full-sync"
+    marker.write_text(str(int(time.time())))
+    return synced
+
+
+def maybe_periodic_full_sync(server: str, host_slug: str) -> None:
+    marker = remote_archive_root(host_slug) / ".last-full-sync"
+    now = int(time.time())
+    if marker.is_file():
+        try:
+            last = int(marker.read_text().strip())
+            if now - last < FULL_SYNC_INTERVAL_SECS:
+                return
+        except ValueError:
+            pass
+    try:
+        synced = sync_all_superset(server, host_slug, quiet=True)
+        if synced:
+            print(f"Synced {synced} additional session(s) from {host_slug}.", file=sys.stderr)
+    except Exception as exc:
+        print(f"Warning: periodic sync check failed: {exc}", file=sys.stderr)
+
+
+def attach_via_bridge(
+    server: str,
+    host_slug: str,
+    session_id: str,
+    remote_record: dict[str, Any],
+    remote_session: Optional[dict[str, Any]],
+    remote_format: Optional[dict[str, Any]],
+    cred_data: Optional[dict[str, Any]] = None,
+) -> int:
+    """Forward the remote daemon port over Rex and exec stock local `polytoken attach`."""
+    ensure_daemons_rex_session(server)
+    remote_port = remote_record.get("port")
+    if not remote_port:
+        sys.exit(f"Remote session {session_id} has no port in record.json.")
+
+    bridge_root = Path(tempfile.mkdtemp(prefix=f"pt-remote-{host_slug}-{session_id}-"))
+    sessions_dir = bridge_root / "sessions"
+    sessions_v1_dir = bridge_root / "sessions-v1" / session_id
+    sessions_dir.mkdir(parents=True)
+    sessions_v1_dir.mkdir(parents=True)
+    os.chmod(sessions_v1_dir, 0o700)
+
+    local_cred = sessions_v1_dir / "credential.json"
+    if cred_data is not None:
+        local_cred.write_text(json.dumps(cred_data))
+        os.chmod(local_cred, 0o600)
+    else:
+        remote_cred_path = remote_record.get("credential_file_path")
+        if not remote_cred_path:
+            shutil.rmtree(bridge_root, ignore_errors=True)
+            sys.exit(f"Remote session {session_id} has no credential_file_path in record.json.")
+        cp_res = rex(server, "cp", f":{remote_cred_path}", str(local_cred), check=False)
+        if cp_res.returncode != 0 or not local_cred.is_file():
+            shutil.rmtree(bridge_root, ignore_errors=True)
+            sys.exit(f"Failed to fetch remote credential.json: {cp_res.stderr.strip()}")
+        os.chmod(local_cred, 0o600)
+        cred_data = json.loads(local_cred.read_text())
+
+    if remote_session is not None:
+        (sessions_v1_dir / "session.json").write_text(json.dumps(remote_session))
+    if remote_format is not None:
+        (sessions_v1_dir / "format.json").write_text(json.dumps(remote_format))
+
+    local_port = get_free_port()
+    fwd_proc = subprocess.Popen(
+        [
+            "rex",
+            "-S",
+            server,
+            "forward",
+            "new",
+            "-s",
+            DAEMONS_REX_SESSION,
+            "-L",
+            f"127.0.0.1:{local_port}:127.0.0.1:{remote_port}",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+    try:
+        token = cred_data["token"]
+        for _ in range(60):
+            if fwd_proc.poll() is not None:
+                err = fwd_proc.stderr.read() if fwd_proc.stderr else ""
+                sys.exit(f"rex forward exited early (rc={fwd_proc.returncode}): {err.strip()}")
+            try:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{local_port}/version",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                with urllib.request.urlopen(req, timeout=1.5) as resp:
+                    if resp.status == 200:
+                        break
+            except Exception:
+                time.sleep(0.15)
+        else:
+            sys.exit(f"Timed out waiting for rex forward tunnel to {server}:{remote_port}")
+
+        local_record = dict(remote_record)
+        local_record["pid"] = fwd_proc.pid
+        start_token = get_process_start_token(fwd_proc.pid)
+        if start_token is not None:
+            local_record["process_start_token"] = start_token
+        else:
+            local_record.pop("process_start_token", None)
+        local_record["port"] = local_port
+        local_record["credential_file_path"] = str(local_cred)
+        (sessions_v1_dir / "record.json").write_text(json.dumps(local_record, indent=2))
+
+        pt_bin = shutil.which("polytoken") or "polytoken"
+        attach_proc = subprocess.run(
+            [pt_bin, "attach", "--sessions-dir", str(sessions_dir), session_id]
+        )
+        return attach_proc.returncode
+    finally:
+        if fwd_proc.poll() is None:
+            fwd_proc.terminate()
+            try:
+                fwd_proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                fwd_proc.kill()
+        shutil.rmtree(bridge_root, ignore_errors=True)
+        print(f"Syncing {host_slug}/{session_id} logs...", file=sys.stderr)
+        sync_session_superset(server, host_slug, session_id)
+        maybe_periodic_full_sync(server, host_slug)
+
+
+def cmd_new(args: argparse.Namespace, server: str, host_slug: str) -> int:
+    session_id = generate_session_id()
+    project_dir = args.project_dir or ""
+    print(f"Starting remote Polytoken session {session_id} on {host_slug}...", file=sys.stderr)
+    cred_data, rec, sess, fmt = start_remote_daemon(
+        server, session_id, project_dir, resume=False
+    )
+    return attach_via_bridge(server, host_slug, session_id, rec, sess, fmt, cred_data=cred_data)
+
+
+def cmd_continue(args: argparse.Namespace, server: str, host_slug: str) -> int:
+    print(f"Fetching sessions from {host_slug}...", file=sys.stderr)
+    catalog = fetch_remote_catalog(server)
+    sessions = catalog.get("sessions") or []
+
+    chosen: Optional[dict[str, Any]] = None
+    if args.session_id:
+        for item in sessions:
+            if item["session_id"] == args.session_id:
+                chosen = item
+                break
+        if chosen is None:
+            sys.exit(f"No session {args.session_id!r} found on {host_slug}.")
+    else:
+        chosen = pick_session_fzf(sessions, host_slug)
+        if chosen is None:
+            return 0
+
+    sid = chosen["session_id"]
+    if chosen["live"] and chosen.get("record"):
+        print(f"Attaching to live session {sid} on {host_slug}...", file=sys.stderr)
+        return attach_via_bridge(
+            server,
+            host_slug,
+            sid,
+            chosen["record"],
+            chosen.get("session"),
+            chosen.get("format"),
+            cred_data=None,
+        )
+
+    print(f"Resuming stopped session {sid} on {host_slug}...", file=sys.stderr)
+    cred_data, rec, sess, fmt = start_remote_daemon(
+        server, sid, chosen.get("project_path") or "", resume=True
+    )
+    return attach_via_bridge(server, host_slug, sid, rec, sess, fmt, cred_data=cred_data)
+
+
+def cmd_sync(args: argparse.Namespace, server: str, host_slug: str) -> int:
+    if args.session_id:
+        ok = sync_session_superset(server, host_slug, args.session_id)
+        return 0 if ok else 1
+    synced = sync_all_superset(server, host_slug, quiet=False)
+    print(f"Superset sync complete for {host_slug}: {synced} session(s) updated.")
+    return 0
+
+
+def cmd_list(_args: argparse.Namespace, server: str, host_slug: str) -> int:
+    catalog = fetch_remote_catalog(server)
+    for item in catalog.get("sessions") or []:
+        status = "LIVE" if item["live"] else "STOP"
+        age = format_age(item["last_activity_at"])
+        proj = item["project_path"]
+        summary = (item["preview"] or item["title"] or "")[:70]
+        print(f"[{status:<4}] {age:>8}  {item['session_id']:<12}  {proj}  {summary}")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        prog="polytoken-remote",
+        description="Attach stock local Polytoken TUI to remote daemons over Rex.",
+    )
+    parser.add_argument(
+        "-S",
+        "--server",
+        help="Rex server (e.g. ssh://user@host). Defaults to $POLYTOKEN_REMOTE_SERVER or Rex host-endpoints.json.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_new = sub.add_parser("new", help="Start a new remote daemon and attach locally")
+    p_new.add_argument(
+        "project_dir",
+        nargs="?",
+        default="",
+        help="Remote project directory (defaults to remote $HOME)",
+    )
+
+    p_cont = sub.add_parser("continue", help="Pick (via fzf) or specify a remote session")
+    p_cont.add_argument("session_id", nargs="?", help="Optional remote session ID to skip picker")
+
+    p_sync = sub.add_parser("sync", help="Superset-sync remote session logs locally")
+    p_sync.add_argument("session_id", nargs="?", help="Optional single session ID to sync")
+
+    sub.add_parser("list", help="List remote sessions")
+
+    args = parser.parse_args()
+    server = resolve_server(args.server)
+    host_slug = host_slug_from_server(server)
+
+    if args.command == "new":
+        return cmd_new(args, server, host_slug)
+    if args.command == "continue":
+        return cmd_continue(args, server, host_slug)
+    if args.command == "sync":
+        return cmd_sync(args, server, host_slug)
+    if args.command == "list":
+        return cmd_list(args, server, host_slug)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

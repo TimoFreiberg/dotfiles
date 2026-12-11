@@ -25,6 +25,9 @@ another session.
 
 To find a session, run `ls -t sessions-v1 | head` for the most recent, or
 grep the `session.json` files for a project path or title.
+`remote-sessions-v1/<host>/<session-id>/` holds superset mirrors of sessions
+run on remote hosts via `polytoken-remote` (same layout, without
+`credential.json`); include it when searching across machines.
 `sessions/`, `sessions-migration/` and `public-spool/` hold older formats;
 look there only if a session is missing from `sessions-v1/`.
 

@@ -10,6 +10,9 @@
     "pi/agent/AGENTS.md".source = ../../config/polytoken/AGENTS.md;
     "rex/init.lua".source = ../../config/rex/init.lua;
   };
+  xdg.dataFile = {
+    "polytoken/AGENTS.md".source = ../../config/polytoken/data-AGENTS.md;
+  };
   home.file = {
     ".agents/skills/agy-orchestrator".source = ../../agents/agy-skills/agy-orchestrator;
     ".agents/skills/jj".source = ../../agents/skills/jj;
