@@ -70,14 +70,4 @@ that it's ready for cleanup or grooming.
 
 ## Version control
 
-Check the target repository's `AGENTS.md` for its version-control and
-cross-repo rules. Publish **only** the capture you wrote without committing or
-discarding unrelated work:
-
-- On the normal path, commit just that file with
-  `jj -R <target-repo> commit <file> -m "note: <short>"` (if the target file
-  already has unrelated uncommitted edits or the checkout sits on unrelated
-  history, append from a temporary `jj` workspace on `main` instead).
-- Advance `main` and push only if the target repo's `AGENTS.md` authorizes it.
-- If push fails, leave the local commit intact and report "committed locally,
-  not pushed"—do not re-append.
+Check the target repository's `AGENTS.md` for its version-control rules.
