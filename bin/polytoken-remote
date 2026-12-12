@@ -34,8 +34,15 @@ except ImportError:
     tomllib = None  # type: ignore[assignment]
 
 CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz"
+VALID_SESSION_ID_RE = re.compile(r"^[0-9a-z]{6}-[A-Za-z0-9_-]+$")
 DAEMONS_REX_SESSION = "pt-daemons"
 FULL_SYNC_INTERVAL_SECS = 3600
+
+
+def validate_session_id(session_id: str) -> str:
+    if not VALID_SESSION_ID_RE.match(session_id):
+        raise ValueError(f"Invalid Polytoken session ID: {session_id!r}")
+    return session_id
 
 
 def xdg_config_home() -> Path:
@@ -189,12 +196,15 @@ def get_process_start_token(pid: int) -> Optional[int]:
         return None
 
 
-def rex(server: str, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+def rex(
+    server: str, *args: str, check: bool = True, timeout: Optional[float] = 60.0
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["rex", "-S", server, *args],
         check=check,
         capture_output=True,
         text=True,
+        timeout=timeout,
     )
 
 
@@ -222,11 +232,13 @@ def run_remote_oneshot_json(server: str, python_code: str, label: str = "pt-help
     """Run a short Python snippet on the remote host via Rex and copy back its JSON output."""
     ensure_daemons_rex_session(server)
     nonce = secrets.token_hex(8)
-    remote_out = f"/tmp/pt-remote-{nonce}.json"
-    # Wrap python_code so it writes its JSON output to remote_out atomically.
+    remote_tmp_dir = ".local/state/polytoken-remote/tmp"
+    remote_out_rel = f"{remote_tmp_dir}/out-{nonce}.json"
+    # Write under a 0700 per-user state dir with umask 077 so prompt previews are never world-readable.
     wrapper = (
-        f"python3 -c {shlex.quote(python_code)} > {shlex.quote(remote_out + '.tmp')} "
-        f"&& mv {shlex.quote(remote_out + '.tmp')} {shlex.quote(remote_out)}"
+        f'umask 077 && mkdir -p "$HOME/{remote_tmp_dir}" && chmod 700 "$HOME/{remote_tmp_dir}" && '
+        f'python3 -c {shlex.quote(python_code)} > "$HOME/{remote_out_rel}.tmp" && '
+        f'mv "$HOME/{remote_out_rel}.tmp" "$HOME/{remote_out_rel}"'
     )
     run_res = rex(
         server,
@@ -244,14 +256,6 @@ def run_remote_oneshot_json(server: str, python_code: str, label: str = "pt-help
         check=False,
     )
     if run_res.returncode != 0:
-        raise RuntimeError(
-            f"Remote helper failed (rc={run_res.returncode}): {run_res.stderr.strip()}"
-        )
-
-    with tempfile.TemporaryDirectory(prefix="pt-remote-json-") as tmpdir:
-        local_out = Path(tmpdir) / "out.json"
-        cp_res = rex(server, "cp", f":{remote_out}", str(local_out), check=False)
-        # Best-effort remote cleanup of temp file in background-ish fire-and-forget.
         rex(
             server,
             "run",
@@ -259,10 +263,28 @@ def run_remote_oneshot_json(server: str, python_code: str, label: str = "pt-help
             DAEMONS_REX_SESSION,
             "--focus=false",
             "--",
-            "rm",
-            "-f",
-            remote_out,
-            f"{remote_out}.tmp",
+            "sh",
+            "-c",
+            f'rm -f "$HOME/{remote_out_rel}" "$HOME/{remote_out_rel}.tmp"',
+            check=False,
+        )
+        raise RuntimeError(
+            f"Remote helper failed (rc={run_res.returncode}): {run_res.stderr.strip()}"
+        )
+
+    with tempfile.TemporaryDirectory(prefix="pt-remote-json-") as tmpdir:
+        local_out = Path(tmpdir) / "out.json"
+        cp_res = rex(server, "cp", f":{remote_out_rel}", str(local_out), check=False)
+        rex(
+            server,
+            "run",
+            "-s",
+            DAEMONS_REX_SESSION,
+            "--focus=false",
+            "--",
+            "sh",
+            "-c",
+            f'rm -f "$HOME/{remote_out_rel}" "$HOME/{remote_out_rel}.tmp"',
             check=False,
         )
         if cp_res.returncode != 0 or not local_out.is_file():
@@ -288,8 +310,7 @@ if base.is_dir():
         except Exception:
             continue
         parent = sess.get("parent_session_id") or {}
-        if isinstance(parent, dict) and parent.get("kind", "standalone") != "standalone":
-            continue
+        is_standalone = not isinstance(parent, dict) or parent.get("kind", "standalone") == "standalone"
         rec = None
         live = False
         rec_file = entry / "record.json"
@@ -301,9 +322,11 @@ if base.is_dir():
                     try:
                         os.kill(pid, 0)
                         stat_path = Path(f"/proc/{pid}/stat")
+                        cmd_path = Path(f"/proc/{pid}/cmdline")
                         if stat_path.is_file():
                             state = stat_path.read_text().rsplit(")", 1)[-1].split()[0]
-                            live = state != "Z"
+                            cmd = cmd_path.read_bytes() if cmd_path.is_file() else b""
+                            live = state != "Z" and b"polytoken" in cmd
                         else:
                             live = True
                     except OSError:
@@ -320,7 +343,8 @@ if base.is_dir():
         log_file = entry / "log.jsonl"
         log_size = log_file.stat().st_size if log_file.is_file() else 0
         items.append({
-            "session_id": sess.get("session_id") or entry.name,
+            "session_id": entry.name,
+            "is_standalone": is_standalone,
             "project_path": sess.get("project_path") or "",
             "created_at": sess.get("created_at") or "",
             "last_activity_at": sess.get("last_activity_at") or sess.get("created_at") or "",
@@ -435,9 +459,10 @@ def start_remote_daemon(
         "token": secrets.token_urlsafe(32),
     }
 
-    # Write credential file via rex cp so the token never appears in shell argv or terminal scrollback.
+    # Unique credential filename per launch so a resumed daemon never matches a stale record.json.
+    validate_session_id(session_id)
     remote_cred_dir = f".local/share/polytoken/remote-creds/{session_id}"
-    remote_cred_rel = f"{remote_cred_dir}/credential.json"
+    remote_cred_rel = f"{remote_cred_dir}/credential-{secrets.token_hex(6)}.json"
     rex(
         server,
         "run",
@@ -515,39 +540,54 @@ sys.exit("Timed out waiting for remote polytoken daemon record.json")
     return cred_data, meta["record"], meta.get("session"), meta.get("format")
 
 
-def sync_session_superset(server: str, host_slug: str, session_id: str, quiet: bool = False) -> bool:
+def sync_session_superset(
+    server: str,
+    host_slug: str,
+    session_id: str,
+    remote_dir: Optional[str] = None,
+    quiet: bool = False,
+) -> bool:
     """Sync one remote session dir into remote-sessions-v1/<host>/<id> without deleting local files."""
+    validate_session_id(session_id)
     archive_dir = remote_archive_root(host_slug) / session_id
     archive_dir.parent.mkdir(parents=True, exist_ok=True)
-    remote_src = f":.local/share/polytoken/sessions-v1/{session_id}"
-    res = rex(server, "cp", "-r", remote_src, str(archive_dir), check=False)
-    if res.returncode != 0:
-        if not quiet:
-            print(
-                f"Warning: failed to sync session {session_id}: {res.stderr.strip()}",
-                file=sys.stderr,
-            )
-        return False
-    # Never leave bearer tokens in the read-only log archive.
-    archived_cred = archive_dir / "credential.json"
-    if archived_cred.exists():
-        try:
-            archived_cred.unlink()
-        except OSError:
-            pass
+    remote_src = f":{remote_dir}" if remote_dir else f":.local/share/polytoken/sessions-v1/{session_id}"
+
+    # Stage in a private 0700 directory first so credential.json never lands in the archive.
+    with tempfile.TemporaryDirectory(prefix="pt-remote-sync-") as tmpdir:
+        os.chmod(tmpdir, 0o700)
+        staged = Path(tmpdir) / session_id
+        res = rex(server, "cp", "-r", remote_src, str(staged), check=False, timeout=300.0)
+        if res.returncode != 0 or not staged.is_dir():
+            if not quiet:
+                print(
+                    f"Warning: failed to sync session {session_id}: {res.stderr.strip()}",
+                    file=sys.stderr,
+                )
+            return False
+        staged_cred = staged / "credential.json"
+        if staged_cred.exists() or staged_cred.is_symlink():
+            staged_cred.unlink()
+        shutil.copytree(staged, archive_dir, symlinks=True, dirs_exist_ok=True)
     return True
 
 
-def sync_all_superset(server: str, host_slug: str, quiet: bool = False) -> int:
-    """Ensure local remote-sessions-v1/<host>/ is a superset of all remote sessions."""
+def sync_all_superset(server: str, host_slug: str, quiet: bool = False) -> tuple[int, int]:
+    """Ensure local remote-sessions-v1/<host>/ is a superset of all remote sessions.
+
+    Returns (synced_count, failed_count).
+    """
     catalog = fetch_remote_catalog(server)
     sessions = catalog.get("sessions") or []
     archive_root = remote_archive_root(host_slug)
     archive_root.mkdir(parents=True, exist_ok=True)
 
     synced = 0
+    failed = 0
     for item in sessions:
         sid = item["session_id"]
+        if not VALID_SESSION_ID_RE.match(sid):
+            continue
         local_dir = archive_root / sid
         local_log = local_dir / "log.jsonl"
         local_sess = local_dir / "session.json"
@@ -566,12 +606,17 @@ def sync_all_superset(server: str, host_slug: str, quiet: bool = False) -> int:
         if needs_sync:
             if not quiet:
                 print(f"Syncing {host_slug}/{sid}...", file=sys.stderr)
-            if sync_session_superset(server, host_slug, sid, quiet=quiet):
+            if sync_session_superset(
+                server, host_slug, sid, remote_dir=item.get("remote_dir"), quiet=quiet
+            ):
                 synced += 1
+            else:
+                failed += 1
 
-    marker = archive_root / ".last-full-sync"
-    marker.write_text(str(int(time.time())))
-    return synced
+    if failed == 0:
+        marker = archive_root / ".last-full-sync"
+        marker.write_text(str(int(time.time())))
+    return synced, failed
 
 
 def maybe_periodic_full_sync(server: str, host_slug: str) -> None:
@@ -585,9 +630,14 @@ def maybe_periodic_full_sync(server: str, host_slug: str) -> None:
         except ValueError:
             pass
     try:
-        synced = sync_all_superset(server, host_slug, quiet=True)
+        synced, failed = sync_all_superset(server, host_slug, quiet=True)
         if synced:
             print(f"Synced {synced} additional session(s) from {host_slug}.", file=sys.stderr)
+        if failed:
+            print(
+                f"Warning: {failed} session(s) failed to sync from {host_slug}.",
+                file=sys.stderr,
+            )
     except Exception as exc:
         print(f"Warning: periodic sync check failed: {exc}", file=sys.stderr)
 
@@ -636,6 +686,8 @@ def attach_via_bridge(
         (sessions_v1_dir / "format.json").write_text(json.dumps(remote_format))
 
     local_port = get_free_port()
+    fwd_err_path = bridge_root / "rex-forward.stderr"
+    fwd_err_file = open(fwd_err_path, "w+")
     fwd_proc = subprocess.Popen(
         [
             "rex",
@@ -649,15 +701,16 @@ def attach_via_bridge(
             f"127.0.0.1:{local_port}:127.0.0.1:{remote_port}",
         ],
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        text=True,
+        stderr=fwd_err_file,
+        start_new_session=True,
     )
 
     try:
         token = cred_data["token"]
         for _ in range(60):
             if fwd_proc.poll() is not None:
-                err = fwd_proc.stderr.read() if fwd_proc.stderr else ""
+                fwd_err_file.flush()
+                err = fwd_err_path.read_text(errors="replace")
                 sys.exit(f"rex forward exited early (rc={fwd_proc.returncode}): {err.strip()}")
             try:
                 req = urllib.request.Request(
@@ -695,6 +748,7 @@ def attach_via_bridge(
                 fwd_proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 fwd_proc.kill()
+        fwd_err_file.close()
         shutil.rmtree(bridge_root, ignore_errors=True)
         print(f"Syncing {host_slug}/{session_id} logs...", file=sys.stderr)
         sync_session_superset(server, host_slug, session_id)
@@ -717,18 +771,20 @@ def cmd_new(
 def cmd_continue(args: argparse.Namespace, server: str, host_slug: str) -> int:
     print(f"Fetching sessions from {host_slug}...", file=sys.stderr)
     catalog = fetch_remote_catalog(server)
-    sessions = catalog.get("sessions") or []
+    all_sessions = catalog.get("sessions") or []
+    standalone_sessions = [s for s in all_sessions if s.get("is_standalone", True)]
 
     chosen: Optional[dict[str, Any]] = None
     if args.session_id:
-        for item in sessions:
+        validate_session_id(args.session_id)
+        for item in all_sessions:
             if item["session_id"] == args.session_id:
                 chosen = item
                 break
         if chosen is None:
             sys.exit(f"No session {args.session_id!r} found on {host_slug}.")
     else:
-        chosen = pick_session_fzf(sessions, host_slug)
+        chosen = pick_session_fzf(standalone_sessions, host_slug)
         if chosen is None:
             return 0
 
@@ -754,16 +810,19 @@ def cmd_continue(args: argparse.Namespace, server: str, host_slug: str) -> int:
 
 def cmd_sync(args: argparse.Namespace, server: str, host_slug: str) -> int:
     if args.session_id:
+        validate_session_id(args.session_id)
         ok = sync_session_superset(server, host_slug, args.session_id)
         return 0 if ok else 1
-    synced = sync_all_superset(server, host_slug, quiet=False)
-    print(f"Superset sync complete for {host_slug}: {synced} session(s) updated.")
-    return 0
+    synced, failed = sync_all_superset(server, host_slug, quiet=False)
+    print(f"Superset sync complete for {host_slug}: {synced} updated, {failed} failed.")
+    return 0 if failed == 0 else 1
 
 
 def cmd_list(_args: argparse.Namespace, server: str, host_slug: str) -> int:
     catalog = fetch_remote_catalog(server)
     for item in catalog.get("sessions") or []:
+        if not item.get("is_standalone", True):
+            continue
         status = "LIVE" if item["live"] else "STOP"
         age = format_age(item["last_activity_at"])
         proj = item["project_path"]
@@ -803,8 +862,9 @@ def main() -> int:
     args = parser.parse_args()
     route = match_route()
     routed_server = route[0] if route else None
-    routed_remote_dir = route[1] if route else ""
     server = resolve_server(args.server, routed_server=routed_server)
+    # Apply the route's remote_dir only when the route's server is actually being used.
+    routed_remote_dir = route[1] if (route and server == route[0]) else ""
     host_slug = host_slug_from_server(server)
 
     if args.command == "new":
