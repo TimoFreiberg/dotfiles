@@ -333,13 +333,20 @@ eval_remote_hosts() {
   do_eval="$(jq -r 'if .policy.evalRemoteHosts == false then "0" else "1" end' "$FLEET_JSON")"
   [ "$do_eval" = "1" ] || return 0
 
-  local hosts host hm_cfg
+  local hosts host hm_cfg nixos_cfg nixos_migrated
   hosts="$(jq -r '.hosts | to_entries[] | select((.value.local // false) == false and (.value.pullOnly // false) == false and (.value.enabled != false)) | .key' "$FLEET_JSON")"
   for host in $hosts; do
     hm_cfg="$(jq -r --arg h "$host" '.hosts[$h].hmConfig // empty' "$FLEET_JSON")"
-    [ -n "$hm_cfg" ] || continue
-    nix eval --raw "path:$REPO_DIR#homeConfigurations.$hm_cfg.activationPackage.drvPath" >>"$log_file" 2>&1 || return 1
-    printf '\n' >>"$log_file"
+    nixos_cfg="$(jq -r --arg h "$host" '.hosts[$h].nixosConfig // empty' "$FLEET_JSON")"
+    nixos_migrated="$(jq -r --arg h "$host" '.hosts[$h].nixosMigrated // false' "$FLEET_JSON")"
+    if [ -n "$hm_cfg" ]; then
+      nix eval --raw "path:$REPO_DIR#homeConfigurations.$hm_cfg.activationPackage.drvPath" >>"$log_file" 2>&1 || return 1
+      printf '\n' >>"$log_file"
+    fi
+    if [ "$MODE" != "fast" ] && [ "$nixos_migrated" = "true" ] && [ -n "$nixos_cfg" ]; then
+      nix eval --raw "path:$REPO_DIR#nixosConfigurations.$nixos_cfg.config.system.build.toplevel.drvPath" >>"$log_file" 2>&1 || return 1
+      printf '\n' >>"$log_file"
+    fi
   done
 }
 
@@ -572,15 +579,19 @@ deploy_remote_hosts() {
   pt_symlinks="$(jq -r '(.polytokenSymlinks // []) | join(",")' "$FLEET_JSON")"
 
   for host in $hosts; do
-    local kind ssh_host wol_mac hm_cfg nixos_cfg nixos_migrated
+    local kind ssh_host wol_mac hm_cfg nixos_cfg nixos_migrated always_on
     kind="$(jq -r --arg h "$host" '.hosts[$h].kind' "$FLEET_JSON")"
     ssh_host="$(jq -r --arg h "$host" '.hosts[$h].sshHost // empty' "$FLEET_JSON")"
     wol_mac="$(jq -r --arg h "$host" '.hosts[$h].wolMac // empty' "$FLEET_JSON")"
     hm_cfg="$(jq -r --arg h "$host" '.hosts[$h].hmConfig // empty' "$FLEET_JSON")"
     nixos_cfg="$(jq -r --arg h "$host" '.hosts[$h].nixosConfig // empty' "$FLEET_JSON")"
     nixos_migrated="$(jq -r --arg h "$host" '.hosts[$h].nixosMigrated // false' "$FLEET_JSON")"
+    always_on="$(jq -r --arg h "$host" '.hosts[$h].alwaysOn // false' "$FLEET_JSON")"
 
     [ -n "$ssh_host" ] || continue
+    if [ "$MODE" = "fast" ] && [ -z "$hm_cfg" ]; then
+      continue
+    fi
     echo "── $host ──"
 
     if ! ssh -o ConnectTimeout=5 -o BatchMode=yes "$ssh_host" 'true' 2>/dev/null; then
@@ -597,10 +608,20 @@ deploy_remote_hosts() {
         done
         if [ "$woke" -eq 0 ]; then
           echo "  ℹ $host did not wake in time — skipping"
+          if [ "$always_on" = "true" ]; then
+            failed_hosts="${failed_hosts:+$failed_hosts, }$host"
+            printf '=== %s ===\nAlways-on host unreachable after WoL\n\n' "$host" >>"$failed_log"
+          fi
           continue
         fi
       else
-        echo "  ℹ $host is unreachable — skipping"
+        if [ "$always_on" = "true" ]; then
+          echo "  ⚠ Always-on host $host is unreachable" >&2
+          failed_hosts="${failed_hosts:+$failed_hosts, }$host"
+          printf '=== %s ===\nAlways-on host unreachable over SSH (%s)\n\n' "$host" "$ssh_host" >>"$failed_log"
+        else
+          echo "  ℹ $host is unreachable — skipping"
+        fi
         continue
       fi
     fi
@@ -637,29 +658,31 @@ fi
 
 do_remote_switch() {
   if [ ! -d "$repo_dir/.git" ]; then
-    git clone "$repo_url" "$repo_dir"
+    git clone "$repo_url" "$repo_dir" || return $?
   elif command -v jj >/dev/null 2>&1 && [ -d "$repo_dir/.jj" ]; then
     (
+      set -euo pipefail
       cd "$repo_dir"
       jj git fetch
       jj bookmark set --allow-backwards main -r main@origin
       jj new main
-    )
+    ) || return $?
   else
-    git -C "$repo_dir" fetch --quiet origin main
-    git -C "$repo_dir" checkout -B main origin/main
+    git -C "$repo_dir" fetch --quiet origin main || return $?
+    git -C "$repo_dir" checkout -B main origin/main || return $?
   fi
 
   if [ -d "$HOME/dotfiles/.git" ]; then
     if command -v jj >/dev/null 2>&1 && [ -d "$HOME/dotfiles/.jj" ]; then
       (
+        set -euo pipefail
         cd "$HOME/dotfiles"
         jj git fetch
         jj bookmark set --allow-backwards main -r main@origin
         jj rebase --branch @ --onto main || true
-      )
+      ) || return $?
     else
-      git -C "$HOME/dotfiles" fetch --quiet origin main
+      git -C "$HOME/dotfiles" fetch --quiet origin main || return $?
       git -C "$HOME/dotfiles" merge --ff-only origin/main || true
     fi
   fi
@@ -671,25 +694,36 @@ do_remote_switch() {
       [ -n "$f" ] || continue
       deployed="$HOME/.config/polytoken/$f"
       if [ -f "$deployed" ] && [ ! -L "$deployed" ]; then
-        mv "$deployed" "${deployed}.pre-hm-bak"
+        mv "$deployed" "${deployed}.pre-hm-bak" || return $?
       fi
     done
   fi
 
   if [ "$kind" = "nixos" ] && [ "$mode" != "fast" ] && [ "$nixos_migrated" = "true" ] && [ -n "$nixos_cfg" ]; then
-    sudo nixos-rebuild switch --flake "path:$flake_dir#$nixos_cfg"
+    sudo nixos-rebuild switch --flake "path:$flake_dir#$nixos_cfg" || return $?
   fi
 
   if [ -n "$hm_cfg" ]; then
-    home-manager switch --flake "path:$flake_dir#$hm_cfg"
+    home-manager switch --flake "path:$flake_dir#$hm_cfg" || return $?
+  fi
+}
+
+run_locked_switch() {
+  if command -v flock >/dev/null 2>&1; then
+    (
+      flock -x 9
+      do_remote_switch
+    ) 9>/tmp/nix-hosts-update.lock
+  else
+    do_remote_switch
   fi
 }
 
 if [ "$verbose" = "1" ]; then
-  do_remote_switch
+  run_locked_switch
 else
   trap 'rc=$?; if [ "$rc" -ne 0 ] && [ -s "$remote_log" ]; then cat "$remote_log" >&2; fi; rm -f "$remote_log"' EXIT
-  do_remote_switch >"$remote_log" 2>&1
+  run_locked_switch >"$remote_log" 2>&1
   trap 'rm -f "$remote_log"' EXIT
 fi
 
