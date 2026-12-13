@@ -728,8 +728,12 @@ if [ -n "$hm_cfg" ]; then
     if [ -z "$pkg_diff" ] && [ -z "$cfg_diff" ]; then
       echo "  (no changes)"
     else
-      [ -n "$pkg_diff" ] && printf '%s\n' "$pkg_diff" | sed 's/^/  /'
-      [ -n "$cfg_diff" ] && printf '%s\n' "$cfg_diff" | sed 's/^/  /'
+      if [ -n "$pkg_diff" ]; then
+        printf '%s\n' "$pkg_diff" | sed 's/^/  /'
+      fi
+      if [ -n "$cfg_diff" ]; then
+        printf '%s\n' "$cfg_diff" | sed 's/^/  /'
+      fi
     fi
   fi
 fi
