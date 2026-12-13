@@ -127,9 +127,14 @@ LOCKS_COMMITTED=0
 tmp_work=""
 
 restore_locks() {
+  if [ "$LOCKS_COMMITTED" = "1" ]; then
+    return 0
+  fi
   if [ "$LOCKS_SAVED" = "1" ] && [ -n "$tmp_work" ] && [ -f "$tmp_work/orig.flake.lock" ]; then
     cp "$tmp_work/orig.flake.lock" "$REPO_DIR/flake.lock"
-    [ -f "$tmp_work/orig.releases.lock.json" ] && cp "$tmp_work/orig.releases.lock.json" "$REPO_DIR/releases.lock.json"
+    if [ -f "$tmp_work/orig.releases.lock.json" ]; then
+      cp "$tmp_work/orig.releases.lock.json" "$REPO_DIR/releases.lock.json"
+    fi
     LOCKS_SAVED=0
   fi
 }
@@ -329,7 +334,7 @@ eval_remote_hosts() {
   [ "$do_eval" = "1" ] || return 0
 
   local hosts host hm_cfg
-  hosts="$(jq -r '.hosts | to_entries[] | select((.value.local // false) == false and (.value.pullOnly // false) == false and (.value.enabled // true) == true) | .key' "$FLEET_JSON")"
+  hosts="$(jq -r '.hosts | to_entries[] | select((.value.local // false) == false and (.value.pullOnly // false) == false and (.value.enabled != false)) | .key' "$FLEET_JSON")"
   for host in $hosts; do
     hm_cfg="$(jq -r --arg h "$host" '.hosts[$h].hmConfig // empty' "$FLEET_JSON")"
     [ -n "$hm_cfg" ] || continue
@@ -560,7 +565,7 @@ deploy_local_mac() {
 deploy_remote_hosts() {
   local hosts repo_url remote_repo_dir subdir pt_symlinks failed_hosts="" failed_log="$tmp_work/remote-failures.log"
   touch "$failed_log"
-  hosts="$(jq -r '.hosts | to_entries[] | select((.value.local // false) == false and (.value.pullOnly // false) == false and (.value.enabled // true) == true) | .key' "$FLEET_JSON")"
+  hosts="$(jq -r '.hosts | to_entries[] | select((.value.local // false) == false and (.value.pullOnly // false) == false and (.value.enabled != false)) | .key' "$FLEET_JSON")"
   repo_url="$(jq -r '.repoUrl // empty' "$FLEET_JSON")"
   subdir="$(jq -r '.subdir // ""' "$FLEET_JSON")"
   remote_repo_dir="$(jq -r '.remoteRepoDir // (if (.subdir // "") != "" then "~/mydesk" else "~/nix-hosts" end)' "$FLEET_JSON")"
@@ -683,10 +688,9 @@ do_remote_switch() {
 if [ "$verbose" = "1" ]; then
   do_remote_switch
 else
-  if ! do_remote_switch >"$remote_log" 2>&1; then
-    cat "$remote_log" >&2
-    exit 1
-  fi
+  trap 'rc=$?; if [ "$rc" -ne 0 ] && [ -s "$remote_log" ]; then cat "$remote_log" >&2; fi; rm -f "$remote_log"' EXIT
+  do_remote_switch >"$remote_log" 2>&1
+  trap 'rm -f "$remote_log"' EXIT
 fi
 
 if [ -n "$hm_cfg" ]; then
