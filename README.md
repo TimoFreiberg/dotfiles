@@ -5,7 +5,8 @@ and custom CLI packages for macOS (`aarch64-darwin`) and Linux (`aarch64-linux`,
 `x86_64-linux`). Machine-specific settings (system, username, home directory,
 Jujutsu identity, and local flake locks) live outside this public repository — either
 in an untracked standalone flake at `~/.config/nix/local` (below) or in a separate
-multi-machine fleet repository (see [`docs/fleet.md`](docs/fleet.md)).
+multi-machine fleet repository (see [`docs/fleet.md`](docs/fleet.md)). For remote
+Polytoken sessions, see [`docs/polytoken-remote.md`](docs/polytoken-remote.md).
 
 Install Nix with flakes enabled, then clone this repository, replacing
 `REPOSITORY_URL` with its clone URL:

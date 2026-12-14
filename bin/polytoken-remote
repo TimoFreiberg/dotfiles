@@ -4,12 +4,16 @@
 Subcommands:
   new [remote-project-dir]   Start a new remote daemon and attach locally
   continue [session-id]      Pick (via fzf) or specify a remote session to attach/resume
-  sync [session-id]          Superset-sync remote session logs to local remote-sessions-v1/
+  sync [session-id]          Pull remote session archives over SSH
+  sync-status                Show the latest sync result
+  forget <session-id>        Delete and tombstone a local archived session
+  prune --older-than 180d    Forget old local archives
   list                       List remote sessions and their live/stopped status
 """
 
 import argparse
 import ctypes
+import hashlib
 import json
 import os
 import platform
@@ -22,11 +26,15 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
+
+import polytoken_remote_archive as archive
 
 try:
     import tomllib
@@ -36,11 +44,11 @@ except ImportError:
 CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz"
 VALID_SESSION_ID_RE = re.compile(r"^[0-9a-z]{6}-[A-Za-z0-9_-]+$")
 DAEMONS_REX_SESSION = "pt-daemons"
-FULL_SYNC_INTERVAL_SECS = 3600
+ATTACHED_SYNC_INTERVAL_SECS = 300
 
 
 def validate_session_id(session_id: str) -> str:
-    if not VALID_SESSION_ID_RE.match(session_id):
+    if not VALID_SESSION_ID_RE.fullmatch(session_id):
         raise ValueError(f"Invalid Polytoken session ID: {session_id!r}")
     return session_id
 
@@ -56,19 +64,41 @@ def config_file_path() -> Path:
     return xdg_config_home() / "polytoken-remote" / "config.toml"
 
 
-def load_routes() -> list[dict[str, str]]:
+def load_config() -> dict[str, Any]:
     path = config_file_path()
-    if not path.is_file() or tomllib is None:
-        return []
+    if not path.is_file():
+        return {}
+    if tomllib is None:
+        raise RuntimeError("Python 3.11 or newer is required to read the remote configuration")
     try:
         data = tomllib.loads(path.read_text())
     except Exception as exc:
-        print(f"Warning: failed to parse {path}: {exc}", file=sys.stderr)
-        return []
-    routes = data.get("routes")
+        raise RuntimeError(f"Failed to parse {path}: {exc}") from exc
+    return data
+
+
+def load_routes() -> list[dict[str, str]]:
+    routes = load_config().get("routes", [])
     if not isinstance(routes, list):
-        return []
+        raise ValueError("routes must be an array of tables")
     return [r for r in routes if isinstance(r, dict) and r.get("local") and r.get("server")]
+
+
+def configured_hosts() -> list[dict[str, str]]:
+    hosts = load_config().get("hosts", [])
+    if not isinstance(hosts, list) or any(
+        not isinstance(host, dict) or not isinstance(host.get("server"), str) or not host["server"]
+        for host in hosts
+    ):
+        raise ValueError("hosts must be an array of tables with a server")
+    return hosts
+
+
+def host_config(server: str) -> dict[str, str]:
+    matches = [host for host in configured_hosts() if host["server"] == server]
+    if len(matches) > 1:
+        raise ValueError(f"Duplicate host configuration for {server}")
+    return matches[0] if matches else {}
 
 
 def match_route(cwd: Optional[Path] = None) -> Optional[tuple[str, str]]:
@@ -99,18 +129,54 @@ def xdg_data_home() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
 
 
-def remote_archive_root(host_slug: str) -> Path:
-    return xdg_data_home() / "polytoken" / "remote-sessions-v1" / host_slug
-
-
 def host_slug_from_server(server: str) -> str:
-    s = re.sub(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", "", server)
-    if "@" in s:
-        s = s.split("@", 1)[1]
-    s = s.split("/", 1)[0]
-    s = s.split(":", 1)[0]
-    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", s).strip("._-")
-    return slug or "remote"
+    config = host_config(server)
+    explicit = config.get("id")
+    if explicit is not None:
+        if not isinstance(explicit, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", explicit) or explicit in (".", ".."):
+            raise ValueError(f"Invalid archive host id: {explicit!r}")
+        return explicit
+    plain = server.removeprefix("ssh://")
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", plain):
+        return plain
+    parsed = urllib.parse.urlsplit(server if "://" in server else "ssh://" + server)
+    hostname = parsed.hostname or "remote"
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", hostname).strip("._-") or "remote"
+    return f"{slug}-{hashlib.sha256(server.encode()).hexdigest()[:12]}"
+
+
+def ssh_destination(server: str) -> tuple[str, list[str]]:
+    destination = host_config(server).get("ssh", server)
+    if not isinstance(destination, str) or not destination:
+        raise ValueError(f"Invalid SSH destination for {server}")
+    parsed = urllib.parse.urlsplit(destination if "://" in destination else "ssh://" + destination)
+    if parsed.scheme != "ssh" or not parsed.hostname or parsed.path not in ("", "/") or parsed.query or parsed.fragment or parsed.password:
+        raise ValueError(f"Invalid SSH destination: {destination!r}")
+    target = (f"{parsed.username}@" if parsed.username else "") + parsed.hostname
+    if target.startswith("-") or any(c.isspace() for c in target):
+        raise ValueError(f"Invalid SSH destination: {destination!r}")
+    options = ["-p", str(parsed.port)] if parsed.port else []
+    return target, options
+
+
+_remote_data_homes: dict[str, str] = {}
+
+
+def remote_data_home(server: str) -> str:
+    if server not in _remote_data_homes:
+        configured = host_config(server).get("remote_data_home")
+        if configured is None:
+            target, options = ssh_destination(server)
+            result = subprocess.run(
+                ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *options, target,
+                 'printf %s "${XDG_DATA_HOME:-$HOME/.local/share}"'],
+                check=True, capture_output=True, text=True, timeout=30,
+            )
+            configured = result.stdout
+        if not isinstance(configured, str) or not configured.startswith("/") or "\n" in configured:
+            raise ValueError(f"Remote data directory must be an absolute path for {server}")
+        _remote_data_homes[server] = configured.rstrip("/") or "/"
+    return _remote_data_homes[server]
 
 
 def discover_rex_servers() -> list[str]:
@@ -236,6 +302,7 @@ def run_remote_oneshot_json(server: str, python_code: str, label: str = "pt-help
     remote_out_rel = f"{remote_tmp_dir}/out-{nonce}.json"
     # Write under a 0700 per-user state dir with umask 077 so prompt previews are never world-readable.
     wrapper = (
+        f'export XDG_DATA_HOME={shlex.quote(remote_data_home(server))}; '
         f'umask 077 && mkdir -p "$HOME/{remote_tmp_dir}" && chmod 700 "$HOME/{remote_tmp_dir}" && '
         f'python3 -c {shlex.quote(python_code)} > "$HOME/{remote_out_rel}.tmp" && '
         f'mv "$HOME/{remote_out_rel}.tmp" "$HOME/{remote_out_rel}"'
@@ -490,6 +557,7 @@ def start_remote_daemon(
         proj_expr = shlex.quote(project_dir)
 
     remote_cmd = (
+        f'export XDG_DATA_HOME={shlex.quote(remote_data_home(server))}; '
         f'export PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:$PATH"; '
         f'cred="$HOME/{remote_cred_rel}"; '
         f'proj={proj_expr}; '
@@ -540,106 +608,29 @@ sys.exit("Timed out waiting for remote polytoken daemon record.json")
     return cred_data, meta["record"], meta.get("session"), meta.get("format")
 
 
-def sync_session_superset(
-    server: str,
-    host_slug: str,
-    session_id: str,
-    remote_dir: Optional[str] = None,
-    quiet: bool = False,
-) -> bool:
-    """Sync one remote session dir into remote-sessions-v1/<host>/<id> without deleting local files."""
-    validate_session_id(session_id)
-    archive_dir = remote_archive_root(host_slug) / session_id
-    archive_dir.parent.mkdir(parents=True, exist_ok=True)
-    remote_src = f":{remote_dir}" if remote_dir else f":.local/share/polytoken/sessions-v1/{session_id}"
+def sync_archive(server: str, host_slug: str, session_id: Optional[str] = None) -> int:
+    if session_id:
+        validate_session_id(session_id)
+    def remote():
+        target, options = ssh_destination(server)
+        return target, options, remote_data_home(server) + "/polytoken/sessions-v1"
 
-    # Stage in a private 0700 directory first so credential.json never lands in the archive.
-    with tempfile.TemporaryDirectory(prefix="pt-remote-sync-") as tmpdir:
-        os.chmod(tmpdir, 0o700)
-        staged = Path(tmpdir) / session_id
-        res = rex(server, "cp", "-r", remote_src, str(staged), check=False, timeout=300.0)
-        if res.returncode != 0 or not staged.is_dir():
-            if not quiet:
-                print(
-                    f"Warning: failed to sync session {session_id}: {res.stderr.strip()}",
-                    file=sys.stderr,
-                )
-            return False
-        staged_cred = staged / "credential.json"
-        if staged_cred.exists() or staged_cred.is_symlink():
-            staged_cred.unlink()
-        shutil.copytree(staged, archive_dir, symlinks=True, dirs_exist_ok=True)
-    return True
+    return archive.sync(xdg_data_home(), host_slug, server, remote,
+                        lambda sid: bool(VALID_SESSION_ID_RE.fullmatch(sid)), session_id)
 
 
-def sync_all_superset(server: str, host_slug: str, quiet: bool = False) -> tuple[int, int]:
-    """Ensure local remote-sessions-v1/<host>/ is a superset of all remote sessions.
-
-    Returns (synced_count, failed_count).
-    """
-    catalog = fetch_remote_catalog(server)
-    sessions = catalog.get("sessions") or []
-    archive_root = remote_archive_root(host_slug)
-    archive_root.mkdir(parents=True, exist_ok=True)
-
-    synced = 0
-    failed = 0
-    for item in sessions:
-        sid = item["session_id"]
-        if not VALID_SESSION_ID_RE.match(sid):
-            continue
-        local_dir = archive_root / sid
-        local_log = local_dir / "log.jsonl"
-        local_sess = local_dir / "session.json"
-        needs_sync = not local_dir.is_dir() or not local_sess.is_file()
-        if not needs_sync:
-            local_size = local_log.stat().st_size if local_log.is_file() else 0
-            if item["log_size"] > local_size:
-                needs_sync = True
-            else:
-                try:
-                    local_meta = json.loads(local_sess.read_text())
-                    if (local_meta.get("last_activity_at") or "") < (item["last_activity_at"] or ""):
-                        needs_sync = True
-                except Exception:
-                    needs_sync = True
-        if needs_sync:
-            if not quiet:
-                print(f"Syncing {host_slug}/{sid}...", file=sys.stderr)
-            if sync_session_superset(
-                server, host_slug, sid, remote_dir=item.get("remote_dir"), quiet=quiet
-            ):
-                synced += 1
-            else:
-                failed += 1
-
-    if failed == 0:
-        marker = archive_root / ".last-full-sync"
-        marker.write_text(str(int(time.time())))
-    return synced, failed
+def launch_background_sync(server: str) -> None:
+    subprocess.Popen(
+        [sys.executable, str(Path(__file__).resolve()), "-S", server, "sync"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
 
 
-def maybe_periodic_full_sync(server: str, host_slug: str) -> None:
-    marker = remote_archive_root(host_slug) / ".last-full-sync"
-    now = int(time.time())
-    if marker.is_file():
-        try:
-            last = int(marker.read_text().strip())
-            if now - last < FULL_SYNC_INTERVAL_SECS:
-                return
-        except ValueError:
-            pass
-    try:
-        synced, failed = sync_all_superset(server, host_slug, quiet=True)
-        if synced:
-            print(f"Synced {synced} additional session(s) from {host_slug}.", file=sys.stderr)
-        if failed:
-            print(
-                f"Warning: {failed} session(s) failed to sync from {host_slug}.",
-                file=sys.stderr,
-            )
-    except Exception as exc:
-        print(f"Warning: periodic sync check failed: {exc}", file=sys.stderr)
+def sync_while_attached(server: str, stopped: threading.Event) -> None:
+    launch_background_sync(server)
+    while not stopped.wait(ATTACHED_SYNC_INTERVAL_SECS):
+        launch_background_sync(server)
 
 
 def attach_via_bridge(
@@ -737,10 +728,16 @@ def attach_via_bridge(
         (sessions_v1_dir / "record.json").write_text(json.dumps(local_record, indent=2))
 
         pt_bin = shutil.which("polytoken") or "polytoken"
-        attach_proc = subprocess.run(
-            [pt_bin, "attach", "--sessions-dir", str(sessions_dir), session_id]
-        )
-        return attach_proc.returncode
+        stopped = threading.Event()
+        threading.Thread(target=sync_while_attached, args=(server, stopped), daemon=True).start()
+        try:
+            attach_proc = subprocess.run(
+                [pt_bin, "attach", "--sessions-dir", str(sessions_dir), session_id]
+            )
+            return attach_proc.returncode
+        finally:
+            stopped.set()
+            launch_background_sync(server)
     finally:
         if fwd_proc.poll() is None:
             fwd_proc.terminate()
@@ -750,9 +747,6 @@ def attach_via_bridge(
                 fwd_proc.kill()
         fwd_err_file.close()
         shutil.rmtree(bridge_root, ignore_errors=True)
-        print(f"Syncing {host_slug}/{session_id} logs...", file=sys.stderr)
-        sync_session_superset(server, host_slug, session_id)
-        maybe_periodic_full_sync(server, host_slug)
 
 
 def cmd_new(
@@ -809,13 +803,22 @@ def cmd_continue(args: argparse.Namespace, server: str, host_slug: str) -> int:
 
 
 def cmd_sync(args: argparse.Namespace, server: str, host_slug: str) -> int:
-    if args.session_id:
-        validate_session_id(args.session_id)
-        ok = sync_session_superset(server, host_slug, args.session_id)
-        return 0 if ok else 1
-    synced, failed = sync_all_superset(server, host_slug, quiet=False)
-    print(f"Superset sync complete for {host_slug}: {synced} updated, {failed} failed.")
-    return 0 if failed == 0 else 1
+    updated = sync_archive(server, host_slug, args.session_id)
+    print(f"Sync complete for {host_slug}: {updated} files updated.")
+    return 0
+
+
+def cmd_sync_configured() -> int:
+    failed = False
+    for host in configured_hosts():
+        server = host["server"]
+        try:
+            updated = sync_archive(server, host_slug_from_server(server))
+            print(f"{server}: {updated} files updated")
+        except Exception as exc:
+            failed = True
+            print(f"{server}: {exc}", file=sys.stderr)
+    return int(failed)
 
 
 def cmd_list(_args: argparse.Namespace, server: str, host_slug: str) -> int:
@@ -854,12 +857,20 @@ def main() -> int:
     p_cont = sub.add_parser("continue", help="Pick (via fzf) or specify a remote session")
     p_cont.add_argument("session_id", nargs="?", help="Optional remote session ID to skip picker")
 
-    p_sync = sub.add_parser("sync", help="Superset-sync remote session logs locally")
+    p_sync = sub.add_parser("sync", help="Pull the remote session archive")
     p_sync.add_argument("session_id", nargs="?", help="Optional single session ID to sync")
-
+    sub.add_parser("sync-configured", help="Pull all configured hosts (for the hourly job)")
+    sub.add_parser("sync-status", help="Show the last sync result for this host")
+    p_forget = sub.add_parser("forget", help="Forget a local archived session permanently")
+    p_forget.add_argument("session_id")
+    p_prune = sub.add_parser("prune", help="Forget local sessions older than a duration")
+    p_prune.add_argument("--older-than", required=True, help="Age in days, e.g. 180d")
+    p_prune.add_argument("--dry-run", action="store_true")
     sub.add_parser("list", help="List remote sessions")
 
     args = parser.parse_args()
+    if args.command == "sync-configured":
+        return cmd_sync_configured()
     route = match_route()
     routed_server = route[0] if route else None
     server = resolve_server(args.server, routed_server=routed_server)
@@ -873,10 +884,35 @@ def main() -> int:
         return cmd_continue(args, server, host_slug)
     if args.command == "sync":
         return cmd_sync(args, server, host_slug)
+    if args.command == "sync-status":
+        status_path = archive.state_root(xdg_data_home(), host_slug) / "status.json"
+        if not status_path.is_file():
+            print(f"{host_slug}: no sync result")
+        else:
+            print(f"{host_slug}: {status_path.read_text()}")
+        return 0
+    if args.command == "forget":
+        validate_session_id(args.session_id)
+        archive.forget(xdg_data_home(), host_slug, server, args.session_id)
+        print(f"Forgot {host_slug}/{args.session_id} locally; remote session unchanged.")
+        return 0
+    if args.command == "prune":
+        match = re.fullmatch(r"([1-9][0-9]*)d", args.older_than)
+        if not match:
+            raise ValueError("--older-than must be a positive number of days, e.g. 180d")
+        removed = archive.prune(xdg_data_home(), host_slug, server, int(match.group(1)), args.dry_run,
+                                lambda sid: bool(VALID_SESSION_ID_RE.fullmatch(sid)))
+        for sid in removed:
+            print(f"{'Would forget' if args.dry_run else 'Forgot'} {host_slug}/{sid}")
+        return 0
     if args.command == "list":
         return cmd_list(args, server, host_slug)
     return 1
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        print(f"polytoken-remote: {exc}", file=sys.stderr)
+        sys.exit(1)

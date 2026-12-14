@@ -2,7 +2,7 @@
 let
   cfg = config.dotfiles;
   nvimFiles = [ "init.vim" "plug.vim" "leader.lua" "git.lua" "appearance.vim" "autoload/plug.vim" ];
-  scripts = [ "polytoken-wrap" "wrap-details" "herdr-polytoken" "polytoken-remote" ];
+  scripts = [ "polytoken-wrap" "wrap-details" "herdr-polytoken" "polytoken-remote" "polytoken_remote_archive.py" ];
 in {
   programs.jujutsu = {
     enable = true;
@@ -85,4 +85,35 @@ in {
   home.file = lib.genAttrs (map (name: ".local/bin/${name}") scripts) (name: {
     source = config.lib.file.mkOutOfStoreSymlink "${cfg.repoDir}/bin/${baseNameOf name}";
   });
+  home.packages = with pkgs; [ python3 rsync openssh ];
+  launchd.agents.polytoken-remote-sync = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+    enable = true;
+    config = {
+      ProgramArguments = [ "${pkgs.python3}/bin/python3" "${cfg.repoDir}/bin/polytoken-remote" "sync-configured" ];
+      StartInterval = 3600;
+      RunAtLoad = true;
+      EnvironmentVariables = {
+        PATH = lib.makeBinPath [ pkgs.rsync pkgs.openssh ];
+        XDG_CONFIG_HOME = config.xdg.configHome;
+        XDG_DATA_HOME = config.xdg.dataHome;
+      };
+    };
+  };
+  systemd.user.services.polytoken-remote-sync = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
+    Unit.Description = "Sync configured remote Polytoken session archives";
+    Service = {
+      Type = "oneshot";
+      ExecStart = lib.escapeShellArgs [ "${pkgs.python3}/bin/python3" "${cfg.repoDir}/bin/polytoken-remote" "sync-configured" ];
+      Environment = [
+        "PATH=${lib.makeBinPath [ pkgs.rsync pkgs.openssh ]}"
+        "XDG_CONFIG_HOME=${config.xdg.configHome}"
+        "XDG_DATA_HOME=${config.xdg.dataHome}"
+      ];
+    };
+  };
+  systemd.user.timers.polytoken-remote-sync = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
+    Unit.Description = "Hourly remote Polytoken session sync";
+    Timer = { OnBootSec = "1min"; OnUnitActiveSec = "1h"; };
+    Install.WantedBy = [ "timers.target" ];
+  };
 }
