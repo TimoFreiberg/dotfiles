@@ -2,7 +2,7 @@
 let
   cfg = config.dotfiles;
   nvimFiles = [ "init.vim" "plug.vim" "leader.lua" "git.lua" "appearance.vim" "autoload/plug.vim" ];
-  scripts = [ "polytoken-wrap" "wrap-details" "herdr-polytoken" "polytoken-remote" "polytoken_remote_archive.py" ];
+  scripts = [ "polytoken-wrap" "wrap-details" "herdr-polytoken" ];
 in {
   programs.jujutsu = {
     enable = true;
@@ -82,10 +82,14 @@ in {
     source = ../../config + "/${name}";
   });
   # Link wrapper scripts directly to the checkout so edits in bin/ apply without switching.
-  home.file = lib.genAttrs (map (name: ".local/bin/${name}") scripts) (name: {
+  home.file = (lib.genAttrs (map (name: ".local/bin/${name}") scripts) (name: {
     source = config.lib.file.mkOutOfStoreSymlink "${cfg.repoDir}/bin/${baseNameOf name}";
-  });
-  home.packages = with pkgs; [ python3 rsync openssh ];
+  })) // {
+    ".local/bin/polytoken-remote".source = pkgs.writeShellScript "polytoken-remote" ''
+      exec ${pkgs.python3}/bin/python3 "${cfg.repoDir}/bin/polytoken-remote" "$@"
+    '';
+  };
+  home.packages = [ pkgs.rsync ];
   launchd.agents.polytoken-remote-sync = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
     enable = true;
     config = {
@@ -93,7 +97,7 @@ in {
       StartInterval = 3600;
       RunAtLoad = true;
       EnvironmentVariables = {
-        PATH = lib.makeBinPath [ pkgs.rsync pkgs.openssh ];
+        PATH = "${pkgs.rsync}/bin:/usr/bin:/bin:/usr/sbin:/sbin:${config.home.homeDirectory}/.nix-profile/bin:${config.home.homeDirectory}/.local/bin";
         XDG_CONFIG_HOME = config.xdg.configHome;
         XDG_DATA_HOME = config.xdg.dataHome;
       };
@@ -105,7 +109,7 @@ in {
       Type = "oneshot";
       ExecStart = lib.escapeShellArgs [ "${pkgs.python3}/bin/python3" "${cfg.repoDir}/bin/polytoken-remote" "sync-configured" ];
       Environment = [
-        "PATH=${lib.makeBinPath [ pkgs.rsync pkgs.openssh ]}"
+        "PATH=${lib.makeBinPath [ pkgs.rsync pkgs.openssh ]}:${config.home.homeDirectory}/.nix-profile/bin:${config.home.homeDirectory}/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         "XDG_CONFIG_HOME=${config.xdg.configHome}"
         "XDG_DATA_HOME=${config.xdg.dataHome}"
       ];
@@ -113,7 +117,7 @@ in {
   };
   systemd.user.timers.polytoken-remote-sync = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
     Unit.Description = "Hourly remote Polytoken session sync";
-    Timer = { OnBootSec = "1min"; OnUnitActiveSec = "1h"; };
+    Timer = { OnBootSec = "1min"; OnCalendar = "hourly"; };
     Install.WantedBy = [ "timers.target" ];
   };
 }

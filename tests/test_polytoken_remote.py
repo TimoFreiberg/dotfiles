@@ -1,4 +1,6 @@
 import importlib.machinery
+import contextlib
+import io
 import importlib.util
 import json
 import os
@@ -212,7 +214,184 @@ class ArchiveTests(unittest.TestCase):
         self.assertIn("offline", json.loads((self.state / "status.json").read_text())["last_error"])
 
 
+    def test_rollback_and_divergence_do_not_regress_prune_activity(self):
+        source = self.session(log=b"newer transcript\n", date="2999-01-01T00:00:00Z")
+        self.sync()
+        (source / "log.jsonl").write_bytes(b"old\n")
+        (source / "session.json").write_text(json.dumps({"last_activity_at": "2020-01-01T00:00:00Z"}))
+        with self.assertRaisesRegex(RuntimeError, "Divergent"):
+            self.sync()
+        for dry_run in (True, False):
+            self.assertEqual(archive.prune(self.data, self.host, self.server, 180, dry_run, self.valid), [])
+        self.assertEqual((self.archive / source.name / "log.jsonl").read_bytes(), b"newer transcript\n")
+        self.assertFalse((self.state / "tombstones" / source.name).exists())
+        (source / "log.jsonl").write_bytes(b"newer")
+        self.sync()
+        self.assertEqual(archive.prune(self.data, self.host, self.server, 180, False, self.valid), [])
+
+    def test_managed_ancestor_symlinks_never_touch_sentinels(self):
+        self.session()
+        self.sync()
+        outside = Path(self.tmp.name) / "outside"
+        outside.mkdir()
+        victim = outside / self.host / "abcdef-test"
+        victim.mkdir(parents=True)
+        sentinel = victim / "sentinel"
+        sentinel.write_text("safe")
+        archive_parent = self.archive.parent
+        shutil.rmtree(archive_parent)
+        archive_parent.symlink_to(outside, target_is_directory=True)
+        for action in (self.sync, lambda: archive.forget(self.data, self.host, self.server, "abcdef-test"),
+                       lambda: archive.prune(self.data, self.host, self.server, 180, False, self.valid)):
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                action()
+            self.assertEqual(sentinel.read_text(), "safe")
+        # Interrupted forget cleanup must not traverse the archive ancestor either.
+        (self.state / "tombstones" / "abcdef-test").write_text("forgotten")
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            self.sync()
+        self.assertEqual(sentinel.read_text(), "safe")
+        archive_parent.unlink()
+        sync_parent = self.state.parent
+        shutil.rmtree(sync_parent)
+        sync_parent.symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            self.sync()
+        self.assertEqual(sentinel.read_text(), "safe")
+
+    def test_stage_symlink_blocks_sync_and_interrupted_forget(self):
+        self.session()
+        self.sync()
+        outside = Path(self.tmp.name) / "stage-outside"
+        victim = outside / "abcdef-test"
+        victim.mkdir(parents=True)
+        sentinel = victim / "sentinel"
+        sentinel.write_text("safe")
+        stage = self.state / "stage"
+        shutil.rmtree(stage)
+        stage.symlink_to(outside, target_is_directory=True)
+        (self.state / "tombstones" / "abcdef-test").write_text("forgotten")
+        for action in (self.sync, lambda: archive.forget(self.data, self.host, self.server, "abcdef-test")):
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                action()
+            self.assertEqual(sentinel.read_text(), "safe")
+
+    def test_single_success_preserves_full_failure_and_source_binding(self):
+        self.session()
+        self.sync()
+        with self.assertRaisesRegex(RuntimeError, "offline"):
+            archive.sync(self.data, self.host, self.server,
+                         lambda: (_ for _ in ()).throw(RuntimeError("offline")), self.valid)
+        self.sync("abcdef-test")
+        self.assertIn("offline", json.loads((self.state / "status.json").read_text())["last_error"])
+        self.assertEqual(json.loads((self.state / "single-status.json").read_text())["session_id"], "abcdef-test")
+        with self.assertRaisesRegex(ValueError, "different SSH source"):
+            archive.sync(self.data, self.host, self.server, lambda: ("other", [], str(self.source)), self.valid)
+
+    def test_background_requests_coalesce_and_run_pending(self):
+        self.session()
+        entered, release = threading.Event(), threading.Event()
+        calls, results = [], []
+        def slow(command, **kwargs):
+            calls.append(1)
+            if len(calls) == 1:
+                entered.set()
+                self.assertTrue(release.wait(5))
+            return self.local_rsync(command, **kwargs)
+        def run():
+            results.append(archive.sync(self.data, self.host, self.server,
+                           lambda: ("fixture", [], str(self.source)), self.valid, background=True))
+        with mock.patch.object(archive.subprocess, "run", side_effect=slow):
+            first = threading.Thread(target=run)
+            first.start()
+            self.assertTrue(entered.wait(5))
+            second = threading.Thread(target=run)
+            second.start()
+            # Wait until the second request has acquired the queue lock.
+            with (self.state / "pending-lock").open("a+") as queue:
+                import fcntl
+                for _ in range(1000):
+                    try:
+                        fcntl.flock(queue, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        fcntl.flock(queue, fcntl.LOCK_UN)
+                    except BlockingIOError:
+                        break
+                    threading.Event().wait(0.001)
+                else:
+                    self.fail("pending request did not acquire queue lock")
+            third = threading.Thread(target=run)
+            third.start()
+            third.join(5)
+            self.assertFalse(third.is_alive())
+            release.set()
+            first.join(5)
+            second.join(5)
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(results.count(None), 1)
+
+    def test_fast_automatic_sync_defers_same_timestamp_divergence_until_deep_check(self):
+        source = self.session(log=b"first\n")
+        self.sync()
+        log = source / "log.jsonl"
+        timestamp = log.stat().st_mtime_ns
+        log.write_bytes(b"other\n")
+        os.utime(log, ns=(timestamp, timestamp))
+        self.assertEqual(archive.sync(self.data, self.host, self.server,
+                         lambda: ("fixture", [], str(self.source)), self.valid, background=True), 0)
+        with self.assertRaisesRegex(RuntimeError, "Divergent"):
+            self.sync()
+        self.assertEqual((self.archive / source.name / "log.jsonl").read_bytes(), b"first\n")
+
+    def test_prune_skips_malformed_metadata_and_uses_created_at(self):
+        for sid in ("abcdef-bad", "abcdef-naive", "abcdef-link", "abcdef-created"):
+            self.session(sid)
+        self.sync()
+        (self.archive / "abcdef-bad" / "session.json").write_text("{")
+        (self.archive / "abcdef-naive" / "session.json").write_text('{"last_activity_at":"2020-01-01T00:00:00"}')
+        link = self.archive / "abcdef-link" / "session.json"
+        link.unlink()
+        link.symlink_to(self.source / "abcdef-link" / "session.json")
+        (self.archive / "abcdef-created" / "session.json").write_text('{"created_at":"2020-01-01T00:00:00Z"}')
+        self.assertEqual(archive.prune(self.data, self.host, self.server, 180, True, self.valid), ["abcdef-created"])
+        self.assertEqual(archive.prune(self.data, self.host, self.server, 180, False, self.valid), ["abcdef-created"])
+
+    def test_real_rsync_remote_shell_handles_spaces(self):
+        self.session()
+        bindir = Path(self.tmp.name) / "bin"
+        bindir.mkdir()
+        ssh = bindir / "ssh"
+        ssh.write_text('#!/bin/sh\nwhile [ "$1" = "-o" ] || [ "$1" = "-p" ]; do shift 2; done\nshift\nexec /bin/sh -c "$*"\n')
+        ssh.chmod(0o755)
+        binary = os.environ.get("RSYNC_TEST_BINARY", shutil.which("rsync"))
+        (bindir / "rsync").symlink_to(binary)
+        with mock.patch.dict(os.environ, {"PATH": str(bindir) + os.pathsep + os.environ["PATH"]}), \
+             mock.patch.object(archive.subprocess, "run", side_effect=self.original_run):
+            self.assertGreater(self.sync(), 0)
+        self.assertEqual((self.archive / "abcdef-test" / "log.jsonl").read_bytes(), b"first\n")
+
+
 class RemoteTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        environment = mock.patch.dict(os.environ, {"XDG_DATA_HOME": self.tmp.name})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def test_legacy_ssh_archive_is_reused_or_ambiguity_is_rejected(self):
+        server = "ssh://user@legacy-host"
+        legacy = "legacy-host-" + remote.hashlib.sha256(server.encode()).hexdigest()[:12]
+        current = "legacy-host-" + remote.hashlib.sha256(server.removeprefix("ssh://").encode()).hexdigest()[:12]
+        with mock.patch.object(remote, "configured_hosts", return_value=[]):
+            archive.state_root(Path(self.tmp.name), legacy).mkdir(parents=True)
+            self.assertEqual(remote.host_slug_from_server(server), legacy)
+            self.assertEqual(remote.host_slug_from_server("user@legacy-host"), legacy)
+            archive.archive_root(Path(self.tmp.name), current).mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, "Both legacy and current"):
+                remote.host_slug_from_server(server)
+
     def test_symlinked_command_can_import_archive_module(self):
         with tempfile.TemporaryDirectory() as directory:
             command = Path(directory) / "polytoken-remote"
@@ -230,11 +409,78 @@ class RemoteTests(unittest.TestCase):
             self.assertEqual(remote.host_slug_from_server("rex-host"), "old-host")
             self.assertEqual(remote.ssh_destination("rex-host"), ("user@host", []))
 
+    def test_alias_configuration_normalization_and_duplicate_rejection(self):
+        hosts = [{"server": "ssh://WorkBox", "ssh": "Alice@MixedAlias:2222", "id": "saved",
+                  "remote_data_home": "/custom data"}]
+        with mock.patch.object(remote, "configured_hosts", return_value=hosts):
+            for spelling in ("WorkBox", "ssh://WorkBox"):
+                self.assertEqual(remote.host_slug_from_server(spelling), "saved")
+                self.assertEqual(remote.ssh_destination(spelling), ("Alice@MixedAlias", ["-p", "2222"]))
+                self.assertEqual(remote.remote_data_home(spelling), "/custom data")
+            self.assertEqual(remote.rex_data_home_assignment("WorkBox"), "export XDG_DATA_HOME='/custom data'; ")
+        remote._remote_data_homes.clear()
+        with mock.patch.object(remote, "configured_hosts", return_value=[]):
+            self.assertEqual(remote.host_slug_from_server("ssh://user@WorkBox"),
+                             remote.host_slug_from_server("user@WorkBox"))
+        with mock.patch.object(remote, "load_config", return_value={"hosts": [{"server": "x"}, {"server": "ssh://x"}]}):
+            with self.assertRaisesRegex(ValueError, "Duplicate"):
+                remote.configured_hosts()
+
+    def test_ssh_probe_uses_sh_and_reports_stderr_without_gating_rex(self):
+        remote._remote_data_homes.clear()
+        failure = subprocess.CompletedProcess([], 255, "", "permission denied")
+        with mock.patch.object(remote, "configured_hosts", return_value=[]), \
+             mock.patch.object(remote.subprocess, "run", return_value=failure) as run:
+            self.assertIn('${XDG_DATA_HOME:-$HOME/.local/share}', remote.rex_data_home_assignment("host"))
+            self.assertEqual(run.call_count, 0)
+            with self.assertRaisesRegex(RuntimeError, "permission denied"):
+                remote.remote_data_home("host")
+            self.assertTrue(run.call_args.args[0][-1].startswith("sh -c "))
+
+    @unittest.skipUnless(shutil.which("fish"), "fish is required")
+    def test_probe_command_runs_under_fish_login_shell(self):
+        result = subprocess.run(["fish", "-c", "sh -c 'printf %s \"${XDG_DATA_HOME:-$HOME/.local/share}\"'"],
+                                env={**os.environ, "XDG_DATA_HOME": "/data with spaces"},
+                                capture_output=True, text=True, check=True)
+        self.assertEqual(result.stdout, "/data with spaces")
+
+    def test_cli_prune_validation_status_identity_and_dispatch(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.dict(os.environ, {"XDG_DATA_HOME": tmp}), \
+             mock.patch.object(remote, "match_route", return_value=None), \
+             mock.patch.object(remote, "configured_hosts", return_value=[]):
+            for age in ("0d", "180", "-1d"):
+                with mock.patch.object(sys, "argv", ["ptr", "-S", "host", "prune", f"--older-than={age}"]):
+                    with self.assertRaisesRegex(ValueError, "positive"):
+                        remote.main()
+            with mock.patch.object(sys, "argv", ["ptr", "-S", "host", "prune", "--older-than", "180d", "--dry-run"]), \
+                 mock.patch.object(archive, "prune", return_value=["abcdef-test"]) as prune, \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(remote.main(), 0)
+                self.assertIn("Would forget host/abcdef-test", output.getvalue())
+                self.assertEqual(prune.call_args.args[3:5], (180, True))
+            with archive.host_lock(Path(tmp), "host", "other"):
+                pass
+            with mock.patch.object(sys, "argv", ["ptr", "-S", "host", "sync-status"]):
+                with self.assertRaisesRegex(ValueError, "already belongs"):
+                    remote.main()
+            state = archive.state_root(Path(tmp), "host")
+            (state / "server").write_text("host")
+            (state / "status.json").symlink_to(Path(tmp) / "elsewhere")
+            with mock.patch.object(sys, "argv", ["ptr", "-S", "host", "sync-status"]):
+                with self.assertRaisesRegex(ValueError, "symlink"):
+                    remote.main()
+
+    def test_background_launch_failures_do_not_escape(self):
+        with mock.patch.object(remote.subprocess, "Popen", side_effect=OSError("unavailable")):
+            remote.launch_background_sync("host")
+
     def test_configured_job_continues_after_host_failure(self):
         hosts = [{"server": "one"}, {"server": "two"}]
         with mock.patch.object(remote, "configured_hosts", return_value=hosts), \
              mock.patch.object(remote, "host_slug_from_server", side_effect=lambda server: server), \
-             mock.patch.object(remote, "sync_archive", side_effect=[RuntimeError("offline"), 1]) as sync:
+             mock.patch.object(remote, "sync_archive", side_effect=[RuntimeError("offline"), 1]) as sync, \
+             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(remote.cmd_sync_configured(), 1)
         self.assertEqual(sync.call_count, 2)
         self.assertEqual(sync.call_args_list[1].args, ("two", "two"))

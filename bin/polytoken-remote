@@ -91,11 +91,15 @@ def configured_hosts() -> list[dict[str, str]]:
         for host in hosts
     ):
         raise ValueError("hosts must be an array of tables with a server")
+    canonical = [host["server"].removeprefix("ssh://") for host in hosts]
+    if len(set(canonical)) != len(canonical):
+        raise ValueError("Duplicate host configuration")
     return hosts
 
 
 def host_config(server: str) -> dict[str, str]:
-    matches = [host for host in configured_hosts() if host["server"] == server]
+    canonical = server.removeprefix("ssh://")
+    matches = [host for host in configured_hosts() if host["server"].removeprefix("ssh://") == canonical]
     if len(matches) > 1:
         raise ValueError(f"Duplicate host configuration for {server}")
     return matches[0] if matches else {}
@@ -142,7 +146,17 @@ def host_slug_from_server(server: str) -> str:
     parsed = urllib.parse.urlsplit(server if "://" in server else "ssh://" + server)
     hostname = parsed.hostname or "remote"
     slug = re.sub(r"[^A-Za-z0-9._-]+", "_", hostname).strip("._-") or "remote"
-    return f"{slug}-{hashlib.sha256(server.encode()).hexdigest()[:12]}"
+    canonical_slug = f"{slug}-{hashlib.sha256(plain.encode()).hexdigest()[:12]}"
+    legacy_slug = f"{slug}-{hashlib.sha256(('ssh://' + plain).encode()).hexdigest()[:12]}"
+    data_home = xdg_data_home()
+    def exists(host: str) -> bool:
+        paths = (archive.state_root(data_home, host), archive.archive_root(data_home, host))
+        return any(path.exists() or path.is_symlink() for path in paths)
+    if exists(legacy_slug):
+        if exists(canonical_slug):
+            raise ValueError(f"Both legacy and current archives exist for {server}; resolve them before syncing")
+        return legacy_slug
+    return canonical_slug
 
 
 def ssh_destination(server: str) -> tuple[str, list[str]]:
@@ -152,7 +166,12 @@ def ssh_destination(server: str) -> tuple[str, list[str]]:
     parsed = urllib.parse.urlsplit(destination if "://" in destination else "ssh://" + destination)
     if parsed.scheme != "ssh" or not parsed.hostname or parsed.path not in ("", "/") or parsed.query or parsed.fragment or parsed.password:
         raise ValueError(f"Invalid SSH destination: {destination!r}")
-    target = (f"{parsed.username}@" if parsed.username else "") + parsed.hostname
+    host_port = parsed.netloc.rsplit("@", 1)[-1]
+    if host_port.startswith("["):
+        hostname = host_port[1:host_port.index("]")]
+    else:
+        hostname = host_port.split(":", 1)[0]
+    target = (f"{parsed.username}@" if parsed.username else "") + hostname
     if target.startswith("-") or any(c.isspace() for c in target):
         raise ValueError(f"Invalid SSH destination: {destination!r}")
     options = ["-p", str(parsed.port)] if parsed.port else []
@@ -163,20 +182,32 @@ _remote_data_homes: dict[str, str] = {}
 
 
 def remote_data_home(server: str) -> str:
+    server = server.removeprefix("ssh://")
     if server not in _remote_data_homes:
         configured = host_config(server).get("remote_data_home")
         if configured is None:
             target, options = ssh_destination(server)
             result = subprocess.run(
                 ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *options, target,
-                 'printf %s "${XDG_DATA_HOME:-$HOME/.local/share}"'],
-                check=True, capture_output=True, text=True, timeout=30,
+                 "sh -c 'printf %s \"${XDG_DATA_HOME:-$HOME/.local/share}\"'"],
+                capture_output=True, text=True, timeout=30,
             )
+            if result.returncode:
+                raise RuntimeError(f"SSH data directory probe failed: {result.stderr.strip()}")
             configured = result.stdout
         if not isinstance(configured, str) or not configured.startswith("/") or "\n" in configured:
             raise ValueError(f"Remote data directory must be an absolute path for {server}")
         _remote_data_homes[server] = configured.rstrip("/") or "/"
     return _remote_data_homes[server]
+
+
+def rex_data_home_assignment(server: str) -> str:
+    configured = host_config(server).get("remote_data_home")
+    if configured is None:
+        return 'export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"; '
+    if not isinstance(configured, str) or not configured.startswith("/") or "\n" in configured:
+        raise ValueError(f"Remote data directory must be an absolute path for {server}")
+    return f"export XDG_DATA_HOME={shlex.quote(configured)}; "
 
 
 def discover_rex_servers() -> list[str]:
@@ -302,7 +333,7 @@ def run_remote_oneshot_json(server: str, python_code: str, label: str = "pt-help
     remote_out_rel = f"{remote_tmp_dir}/out-{nonce}.json"
     # Write under a 0700 per-user state dir with umask 077 so prompt previews are never world-readable.
     wrapper = (
-        f'export XDG_DATA_HOME={shlex.quote(remote_data_home(server))}; '
+        rex_data_home_assignment(server) +
         f'umask 077 && mkdir -p "$HOME/{remote_tmp_dir}" && chmod 700 "$HOME/{remote_tmp_dir}" && '
         f'python3 -c {shlex.quote(python_code)} > "$HOME/{remote_out_rel}.tmp" && '
         f'mv "$HOME/{remote_out_rel}.tmp" "$HOME/{remote_out_rel}"'
@@ -557,7 +588,7 @@ def start_remote_daemon(
         proj_expr = shlex.quote(project_dir)
 
     remote_cmd = (
-        f'export XDG_DATA_HOME={shlex.quote(remote_data_home(server))}; '
+        rex_data_home_assignment(server) +
         f'export PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:$PATH"; '
         f'cred="$HOME/{remote_cred_rel}"; '
         f'proj={proj_expr}; '
@@ -608,7 +639,7 @@ sys.exit("Timed out waiting for remote polytoken daemon record.json")
     return cred_data, meta["record"], meta.get("session"), meta.get("format")
 
 
-def sync_archive(server: str, host_slug: str, session_id: Optional[str] = None) -> int:
+def sync_archive(server: str, host_slug: str, session_id: Optional[str] = None, background: bool = False) -> Optional[int]:
     if session_id:
         validate_session_id(session_id)
     def remote():
@@ -616,15 +647,20 @@ def sync_archive(server: str, host_slug: str, session_id: Optional[str] = None) 
         return target, options, remote_data_home(server) + "/polytoken/sessions-v1"
 
     return archive.sync(xdg_data_home(), host_slug, server, remote,
-                        lambda sid: bool(VALID_SESSION_ID_RE.fullmatch(sid)), session_id)
+                        lambda sid: bool(VALID_SESSION_ID_RE.fullmatch(sid)), session_id, background=background)
 
 
 def launch_background_sync(server: str) -> None:
-    subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()), "-S", server, "sync"],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    try:
+        process = subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), "-S", server, "sync", "--background"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        threading.Thread(target=process.wait, daemon=True).start()
+    except (OSError, RuntimeError):
+        # Archive pulls must not interrupt or hide the result of the attached TUI.
+        pass
 
 
 def sync_while_attached(server: str, stopped: threading.Event) -> None:
@@ -803,8 +839,9 @@ def cmd_continue(args: argparse.Namespace, server: str, host_slug: str) -> int:
 
 
 def cmd_sync(args: argparse.Namespace, server: str, host_slug: str) -> int:
-    updated = sync_archive(server, host_slug, args.session_id)
-    print(f"Sync complete for {host_slug}: {updated} files updated.")
+    updated = sync_archive(server, host_slug, args.session_id, background=args.background)
+    if updated is not None:
+        print(f"Sync complete for {host_slug}: {updated} files updated.")
     return 0
 
 
@@ -813,8 +850,9 @@ def cmd_sync_configured() -> int:
     for host in configured_hosts():
         server = host["server"]
         try:
-            updated = sync_archive(server, host_slug_from_server(server))
-            print(f"{server}: {updated} files updated")
+            updated = sync_archive(server, host_slug_from_server(server), background=True)
+            if updated is not None:
+                print(f"{server}: {updated} files updated")
         except Exception as exc:
             failed = True
             print(f"{server}: {exc}", file=sys.stderr)
@@ -859,6 +897,7 @@ def main() -> int:
 
     p_sync = sub.add_parser("sync", help="Pull the remote session archive")
     p_sync.add_argument("session_id", nargs="?", help="Optional single session ID to sync")
+    p_sync.add_argument("--background", action="store_true", help=argparse.SUPPRESS)
     sub.add_parser("sync-configured", help="Pull all configured hosts (for the hourly job)")
     sub.add_parser("sync-status", help="Show the last sync result for this host")
     p_forget = sub.add_parser("forget", help="Forget a local archived session permanently")
@@ -885,11 +924,18 @@ def main() -> int:
     if args.command == "sync":
         return cmd_sync(args, server, host_slug)
     if args.command == "sync-status":
-        status_path = archive.state_root(xdg_data_home(), host_slug) / "status.json"
-        if not status_path.is_file():
-            print(f"{host_slug}: no sync result")
-        else:
-            print(f"{host_slug}: {status_path.read_text()}")
+        with archive.host_lock(xdg_data_home(), host_slug, server) as state:
+            for label, name in (("Full archive", "status.json"), ("Single session", "single-status.json")):
+                status_path = state / name
+                if status_path.is_symlink():
+                    raise ValueError(f"Refusing symlink status: {status_path}")
+                if not status_path.exists():
+                    print(f"{host_slug} - {label}: no sync result")
+                    continue
+                status = json.loads(status_path.read_text())
+                print(f"{host_slug} - {label}:")
+                for key, value in status.items():
+                    print(f"  {key.replace('_', ' ').capitalize()}: {value if value is not None else 'none'}")
         return 0
     if args.command == "forget":
         validate_session_id(args.session_id)

@@ -42,15 +42,38 @@ def ensure_real_directory(path):
     os.chmod(path, 0o700)
 
 
+def managed_directory(data_home, path, create=False):
+    """Check each component below the trusted data home before using it."""
+    current = data_home
+    for part in path.relative_to(data_home).parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError(f"Refusing symlink directory: {current}")
+        if create:
+            ensure_real_directory(current)
+        elif current.exists() and not current.is_dir():
+            raise ValueError(f"Not a directory: {current}")
+
+
 @contextmanager
-def host_lock(data_home, host, server):
+def host_lock(data_home, host, server, background=False):
     state = state_root(data_home, host)
-    ensure_real_directory(state)
+    managed_directory(data_home, state, create=True)
     lock = state / "lock"
-    if lock.is_symlink():
-        raise ValueError(f"Refusing symlink lock: {lock}")
-    with lock.open("a+") as stream:
+    pending = state / "pending-lock"
+    for path in (lock, pending):
+        if path.is_symlink():
+            raise ValueError(f"Refusing symlink lock: {path}")
+    with pending.open("a+") as queue, lock.open("a+") as stream:
+        if background:
+            try:
+                fcntl.flock(queue, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                yield None
+                return
         fcntl.flock(stream, fcntl.LOCK_EX)
+        if background:
+            fcntl.flock(queue, fcntl.LOCK_UN)
         identity = state / "server"
         canonical = server.removeprefix("ssh://")
         if identity.is_symlink():
@@ -78,7 +101,17 @@ def same_contents(first, second):
                 return True
 
 
-def copy_archive(stage, archive, valid_session_id, tombstones, session_id=None):
+def activity(path):
+    try:
+        data = json.loads(path.read_text())
+        value = data.get("last_activity_at") or data.get("created_at")
+        timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return timestamp if timestamp.tzinfo is not None else None
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def copy_archive(stage, archive, valid_session_id, tombstones, session_id=None, deep=True):
     ensure_real_directory(archive)
     updated = 0
     errors = []
@@ -106,6 +139,15 @@ def copy_archive(stage, archive, valid_session_id, tombstones, session_id=None):
                 if target.is_symlink() or (target.exists() and not target.is_file()):
                     errors.append(f"Refusing unsafe archive path: {target}")
                     continue
+                if target.exists():
+                    if name == "session.json":
+                        # Prune must not use activity older than the retained archive.
+                        old_activity, new_activity = activity(target), activity(source)
+                        if old_activity is None or new_activity is None or new_activity < old_activity:
+                            continue
+                    source_stat, target_stat = source.stat(), target.stat()
+                    if not deep and source_stat.st_size == target_stat.st_size and source_stat.st_mtime_ns == target_stat.st_mtime_ns:
+                        continue
                 # JSONL transcripts are append-only. Never replace a longer or divergent local copy.
                 if target.exists() and name.endswith(".jsonl"):
                     with source.open("rb") as incoming, target.open("rb") as existing:
@@ -147,24 +189,42 @@ def remove_local_session(path):
         shutil.rmtree(path)
 
 
-def sync(data_home, host, server, remote, valid_session_id, session_id=None):
-    with host_lock(data_home, host, server) as state:
-        status_path = state / "status.json"
+def sync(data_home, host, server, remote, valid_session_id, session_id=None, background=False):
+    with host_lock(data_home, host, server, background=background) as state:
+        if state is None:
+            return None
+        status_path = state / ("single-status.json" if session_id else "status.json")
+        if status_path.is_symlink():
+            raise ValueError(f"Refusing symlink status: {status_path}")
         try:
             stage = state / "stage"
-            ensure_real_directory(stage)
+            managed_directory(data_home, stage, create=True)
             tombstones = state / "tombstones"
-            ensure_real_directory(tombstones)
+            managed_directory(data_home, tombstones, create=True)
             forgotten = [entry.name for entry in tombstones.iterdir() if valid_session_id(entry.name)]
             saved = archive_root(data_home, host)
-            if saved.is_symlink():
-                raise ValueError(f"Refusing symlink directory: {saved}")
+            managed_directory(data_home, saved)
+            old_status = json.loads(status_path.read_text()) if status_path.exists() else {}
+            last_deep = old_status.get("last_deep")
+            try:
+                deep_due = datetime.now(timezone.utc) - datetime.fromisoformat(last_deep) >= timedelta(days=1)
+            except (TypeError, ValueError):
+                deep_due = True
+            deep = not background or deep_due
             for sid in forgotten:
                 remove_local_session(stage / sid)
                 remove_local_session(saved / sid)
             if session_id and session_id in forgotten:
                 raise RuntimeError(f"Session {session_id} was forgotten locally")
             target, ssh_options, remote_path = remote()
+            source_identity = json.dumps([target, ssh_options, remote_path], separators=(",", ":"))
+            source_file = state / "source"
+            if source_file.is_symlink():
+                raise ValueError(f"Refusing symlink source identity: {source_file}")
+            if source_file.exists() and source_file.read_text() != source_identity:
+                raise ValueError(f"Archive host {host!r} is bound to a different SSH source")
+            if not source_file.exists():
+                atomic_write(source_file, source_identity.encode())
             # The staging mirror can be deleted/rebuilt; the archive itself is never a delete target.
             source = remote_path.rstrip("/")
             user, separator, hostname = target.rpartition("@")
@@ -174,33 +234,46 @@ def sync(data_home, host, server, remote, valid_session_id, session_id=None):
             if separator:
                 rsync_target = f"{user}@{rsync_target}"
             command = [
-                "rsync", "-rtc", "--delete", "--no-links",
+                "rsync", "-rtc" if deep else "-rt", "--delete", "--no-links",
                 "--exclude=*[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll]*", "-e",
                 " ".join(shlex.quote(arg) for arg in [
                     "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *ssh_options]),
                 f"{rsync_target}:{shlex.quote(source + '/')}", str(stage) + "/",
             ]
-            if session_id:
-                # Select from the root rather than following a session directory symlink.
-                command[3:3] = [f"--include=/{session_id}/", "--exclude=/*"]
-            else:
-                command[3:3] = [f"--exclude=/{sid}/" for sid in forgotten]
-            result = subprocess.run(command, capture_output=True, text=True, timeout=300)
+            with tempfile.NamedTemporaryFile(mode="w", dir=state) as excludes:
+                if session_id:
+                    # Select from the root rather than following a session directory symlink.
+                    command[3:3] = [f"--include=/{session_id}/", "--exclude=/*"]
+                else:
+                    excludes.writelines(f"/{sid}/\n" for sid in forgotten)
+                    excludes.flush()
+                    command[3:3] = [f"--exclude-from={excludes.name}"]
+                # New GNU rsync escapes arguments itself; old rsync and openrsync do not.
+                # Request the traditional protocol so the quoted remote path works with both.
+                env = {**os.environ, "RSYNC_OLD_ARGS": "1"}
+                result = subprocess.run(command, capture_output=True, text=True, timeout=300, env=env)
             if result.returncode:
                 raise RuntimeError(f"rsync failed ({result.returncode}): {result.stderr.strip()}")
             if session_id and not (stage / session_id).is_dir():
                 raise RuntimeError(f"Remote session {session_id} not found")
-            updated, errors = copy_archive(stage, archive_root(data_home, host), valid_session_id, tombstones, session_id)
+            managed_directory(data_home, saved, create=True)
+            updated, errors = copy_archive(stage, saved, valid_session_id, tombstones, session_id, deep)
             if errors:
                 raise RuntimeError("; ".join(errors))
-            status = {"last_success": datetime.now(timezone.utc).isoformat(), "last_error": None}
+            now = datetime.now(timezone.utc).isoformat()
+            status = {"last_success": now, "last_error": None, "last_deep": now if deep else last_deep}
+            if session_id:
+                status["session_id"] = session_id
             atomic_write(status_path, json.dumps(status).encode())
             return updated
         except Exception as exc:
             try:
                 old = json.loads(status_path.read_text()) if status_path.exists() else {}
-                atomic_write(status_path, json.dumps({"last_success": old.get("last_success"), "last_error": str(exc),
-                                                      "last_attempt": datetime.now(timezone.utc).isoformat()}).encode())
+                failed_status = {"last_success": old.get("last_success"), "last_deep": old.get("last_deep"),
+                                 "last_error": str(exc), "last_attempt": datetime.now(timezone.utc).isoformat()}
+                if session_id:
+                    failed_status["session_id"] = session_id
+                atomic_write(status_path, json.dumps(failed_status).encode())
             except (OSError, ValueError):
                 pass
             raise
@@ -209,10 +282,9 @@ def sync(data_home, host, server, remote, valid_session_id, session_id=None):
 def forget_locked(data_home, host, state, session_id):
     roots = (archive_root(data_home, host), state / "stage")
     for root in roots:
-        if root.is_symlink():
-            raise ValueError(f"Refusing symlink directory: {root}")
+        managed_directory(data_home, root)
     tombstones = state / "tombstones"
-    ensure_real_directory(tombstones)
+    managed_directory(data_home, tombstones, create=True)
     atomic_write(tombstones / session_id, datetime.now(timezone.utc).isoformat().encode())
     for root in roots:
         remove_local_session(root / session_id)
@@ -228,10 +300,9 @@ def prune(data_home, host, server, days, dry_run, valid_session_id):
     result = []
     with host_lock(data_home, host, server) as state:
         archive = archive_root(data_home, host)
+        managed_directory(data_home, archive)
         if not archive.exists():
             return result
-        if archive.is_symlink():
-            raise ValueError(f"Refusing symlink archive: {archive}")
         for session in sorted(archive.iterdir()):
             if session.is_symlink() or not session.is_dir() or not valid_session_id(session.name):
                 continue
