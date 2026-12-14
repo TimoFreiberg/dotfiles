@@ -50,32 +50,35 @@ and new hashed names exist for a server, archive operations stop rather than
 choosing between them. Listing and attaching to remote sessions still work, but
 background archive pulls fail until the ambiguity is resolved.
 
-Each `<host>` directory is bound to one `server` and SSH source (destination
-and remote data directory), so changing the SSH destination or `remote_data_home`
-requires a new `id`. An existing archive with no recorded source binds on its
-first sync attempt, before `rsync` finishes, so a failed first attempt can still
-record that binding. The archive and its private staging files can contain
-sensitive conversation data.
+Each `<host>` directory is bound to its recorded `server`, SSH target and port,
+and remote data path, not to the underlying machine itself. Changing the
+configured SSH destination or `remote_data_home` requires a new `id`, and you
+should also choose a new `id` if you repoint an SSH config alias to a different
+host. An existing archive with no recorded source binds on its first sync
+attempt, before `rsync` finishes, so a failed first attempt can still record
+that binding. The archive and its private staging files can contain sensitive
+conversation data.
 
 An attachment starts a nonblocking host pull, repeats it every five minutes,
 and starts another pull when it ends. The hourly job runs independently. Use
 `ptr -S example sync` to wait for a pull, or `ptr -S example sync abcdef-name`
 to pull one session. `ptr -S example sync-status` shows the last success and
 latest error separately for full and single-session pulls. If `rsync` fails,
-nothing is imported from staging and the archive stays intact. Remote deletions
-do not delete archived sessions. Files whose names contain `credential` and
-symbolic links are not copied. A longer local JSONL transcript is retained. A
-divergent transcript keeps only the local copy of that transcript and reports a
-sync error, while other files and sessions can still update.
+nothing is imported from staging (any pending local `forget` cleanup still runs
+first). Remote deletions do not delete archived sessions. Files whose names
+contain `credential` and symbolic links are not copied. A longer local JSONL
+transcript is retained. A divergent transcript keeps only the local copy of that
+transcript and reports a sync error, while other files and sessions can still
+update.
 
-Automatic pulls use size and modification time to skip unchanged files, with a
-full checksum and content comparison at least once a day when pulls succeed.
-A same-size rewrite with an unchanged timestamp may therefore go unnoticed
-until the next full check. Manual `sync` always performs a full check. A known
-transcript mismatch also forces a full check when that session is present on an
-automatic retry, until the retained transcript matches. A missing session stays
-protected; if it reappears, it is checked before import. Concurrent automatic
-requests share one active pull and at most one waiting pull per host.
+Automatic pulls use size and modification time to skip unchanged files. An
+automatic pull runs a full checksum and content comparison when 24 hours have
+passed since the last successful full check, when the previous pull recorded an
+error, or when a session with a known transcript mismatch or path conflict is
+present (if a previously missing session reappears, it is checksummed before
+import). Until a full check runs, a same-size rewrite with an unchanged
+timestamp can go unnoticed. Manual `sync` always runs a full check. Concurrent
+automatic requests share one active pull and at most one waiting pull per host.
 
 `ptr -S example forget abcdef-name` deletes the local archive and staging copy
 and records a tombstone so later pulls do not restore it. `ptr -S example prune
@@ -87,9 +90,9 @@ pruning. Prune uses `last_activity_at`, falling back to `created_at`, and skips
 sessions without a regular metadata file and a valid timezone-aware timestamp.
 It also skips sessions when a pull cannot establish that the timestamp covers the
 retained transcript, including after an interrupted update. A later full check
-can clear this protection when it finds newer activity and a matching transcript;
-a fast pull alone cannot clear it. Neither command deletes anything on the remote
-host.
+can clear this protection when it finds newer activity and a matching
+transcript. A fast pull alone cannot clear it. Neither command deletes anything
+on the remote host.
 
 Tombstones live locally under `$XDG_DATA_HOME/polytoken/remote-sync-v1/<host>/tombstones`.
 Removing one manually lets a future sync import whatever still exists on the

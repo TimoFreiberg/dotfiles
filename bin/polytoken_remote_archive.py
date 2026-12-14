@@ -400,7 +400,7 @@ def sync(data_home, host, server, remote, valid_session_id, session_id=None, bac
                 env = {**os.environ, "RSYNC_OLD_ARGS": "1"}
                 result = subprocess.run(command, capture_output=True, text=True, timeout=300, env=env)
                 if not result.returncode and not deep and any((stage / sid).is_dir() for sid in needs_verification):
-                    # A previously missing session reappeared; verify its remote
+                    # A previously missing session reappeared, so verify its remote
                     # contents before comparing staging with the archive.
                     command[1] = "-rtc"
                     result = subprocess.run(command, capture_output=True, text=True, timeout=300, env=env)
