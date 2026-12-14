@@ -335,7 +335,7 @@ def sync(data_home, host, server, remote, valid_session_id, session_id=None, bac
                 raise ValueError(f"Archive host {host!r} is bound to a different SSH source")
             if not source_file.exists():
                 atomic_write(source_file, source_identity.encode())
-            # The staging mirror can be deleted/rebuilt; the archive itself is never a delete target.
+            # The staging mirror can be deleted and rebuilt, while the archive is never a delete target.
             source = remote_path.rstrip("/")
             user, separator, hostname = target.rpartition("@")
             if not separator:
@@ -358,7 +358,7 @@ def sync(data_home, host, server, remote, valid_session_id, session_id=None, bac
                     excludes.writelines(f"/{sid}/\n" for sid in forgotten)
                     excludes.flush()
                     command[3:3] = [f"--exclude-from={excludes.name}"]
-                # New GNU rsync escapes arguments itself; old rsync and openrsync do not.
+                # New GNU rsync escapes arguments itself, while old rsync and openrsync do not.
                 # Request the traditional protocol so the quoted remote path works with both.
                 env = {**os.environ, "RSYNC_OLD_ARGS": "1"}
                 result = subprocess.run(command, capture_output=True, text=True, timeout=300, env=env)
