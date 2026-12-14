@@ -5,6 +5,7 @@ import json
 import os
 import shlex
 import shutil
+import stat
 import subprocess
 import tempfile
 from contextlib import contextmanager
@@ -111,7 +112,11 @@ def same_contents(first, second):
 
 def activity(path):
     try:
-        data = json.loads(path.read_text())
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd) as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode) or path.is_symlink():
+                return None
+            data = json.load(stream)
         value = data.get("last_activity_at") or data.get("created_at")
         timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
         return timestamp if timestamp.tzinfo is not None else None
@@ -154,6 +159,7 @@ def copy_archive(stage, archive, valid_session_id, tombstones, uncertain, observ
         if previous_marker:
             try:
                 marker_data = json.loads(marker.read_text())
+                verify_needed = marker_data.get("verify_needed", True)
                 baseline = marker_data["baseline"]
                 since = datetime.fromisoformat(marker_data["since"])
                 if since.tzinfo is None:
@@ -164,16 +170,23 @@ def copy_archive(stage, archive, valid_session_id, tombstones, uncertain, observ
             except (OSError, ValueError, TypeError, KeyError):
                 baseline = datetime.max.replace(tzinfo=timezone.utc)
                 since = baseline
+                verify_needed = True
         else:
             baseline = old_activity
             since = observed_now
+            verify_needed = False
 
-        def protect():
-            if not marker.exists():
+        def protect(needs_verification=False):
+            nonlocal verify_needed
+            if not marker.exists() or (needs_verification and not verify_needed):
+                verify_needed = verify_needed or needs_verification
                 atomic_write(marker, json.dumps({
                     "baseline": baseline.isoformat() if baseline else None,
                     "since": since.isoformat(),
+                    "verify_needed": verify_needed,
                 }).encode())
+
+        transcript_mismatch = False
 
         uncertain_history = new_activity is None or (old_activity is not None and new_activity < old_activity)
         recent_activity = (old_activity is not None and new_activity is not None and
@@ -197,6 +210,8 @@ def copy_archive(stage, archive, valid_session_id, tombstones, uncertain, observ
                     continue
                 if target.is_symlink() or (target.exists() and not target.is_file()):
                     errors.append(f"Refusing unsafe archive path: {target}")
+                    protect(needs_verification=True)
+                    transcript_mismatch = True
                     continue
                 if target.exists():
                     if name == "session.json":
@@ -222,10 +237,14 @@ def copy_archive(stage, archive, valid_session_id, tombstones, uncertain, observ
                                 break
                     if not matches:
                         uncertain_history = True
+                        transcript_mismatch = True
+                        protect(needs_verification=True)
                         errors.append(f"Divergent transcript retained: {target}")
                         continue
                     if target.stat().st_size > source.stat().st_size:
                         uncertain_history = True
+                        transcript_mismatch = True
+                        protect(needs_verification=True)
                         continue
                     if target.stat().st_size == source.stat().st_size:
                         continue
@@ -242,6 +261,7 @@ def copy_archive(stage, archive, valid_session_id, tombstones, uncertain, observ
                         atomic_write(marker, json.dumps({
                             "baseline": baseline.isoformat() if baseline else None,
                             "since": since.isoformat(),
+                            "verify_needed": verify_needed,
                         }).encode())
                 protect()
                 with tempfile.NamedTemporaryFile(dir=target_dir, delete=False) as stream:
@@ -264,15 +284,26 @@ def copy_archive(stage, archive, valid_session_id, tombstones, uncertain, observ
                     incoming = session / (Path(root) / name).relative_to(destination)
                     if incoming.is_symlink() or not incoming.is_file():
                         uncertain_history = True
+                        transcript_mismatch = True
+                        protect(needs_verification=True)
         if uncertain_history or len(errors) != session_errors:
             protect()
+        # Once equality has been checked, timestamp uncertainty alone need not
+        # force checksums on every automatic pull.
+        if deep and verify_needed and not transcript_mismatch and len(errors) == session_errors:
+            verify_needed = False
+            atomic_write(marker, json.dumps({
+                "baseline": baseline.isoformat() if baseline else None,
+                "since": since.isoformat(),
+                "verify_needed": False,
+            }).encode())
         # Record the observation before clearing the marker, so an interruption stays safe.
         atomic_write(observation, observed_now.isoformat().encode())
         # A prior interruption or uncertainty requires newer evidence before pruning.
         recovered = (not previous_marker or
                      (new_activity is not None and new_activity >= since and
                       (baseline is None or new_activity > baseline)))
-        if not uncertain_history and len(errors) == session_errors and recovered:
+        if (not previous_marker or deep) and not uncertain_history and len(errors) == session_errors and recovered:
             marker.unlink(missing_ok=True)
     return updated, errors
 
@@ -318,7 +349,13 @@ def sync(data_home, host, server, remote, valid_session_id, session_id=None, bac
             observed = state / "observed"
             managed_directory(data_home, uncertain, create=True)
             managed_directory(data_home, observed, create=True)
-            deep = not background or deep_due or bool(old_status.get("last_error"))
+            needs_verification = {
+                entry.name for entry in uncertain.iterdir()
+                if valid_session_id(entry.name) and (not session_id or entry.name == session_id)
+                and (entry.is_symlink() or not entry.is_file() or read_status(entry).get("verify_needed", True))
+            }
+            deep = (not background or deep_due or bool(old_status.get("last_error")) or
+                    any((stage / sid).is_dir() for sid in needs_verification))
             for sid in forgotten:
                 remove_local_session(stage / sid)
                 remove_local_session(saved / sid)
@@ -362,6 +399,12 @@ def sync(data_home, host, server, remote, valid_session_id, session_id=None, bac
                 # Request the traditional protocol so the quoted remote path works with both.
                 env = {**os.environ, "RSYNC_OLD_ARGS": "1"}
                 result = subprocess.run(command, capture_output=True, text=True, timeout=300, env=env)
+                if not result.returncode and not deep and any((stage / sid).is_dir() for sid in needs_verification):
+                    # A previously missing session reappeared; verify its remote
+                    # contents before comparing staging with the archive.
+                    command[1] = "-rtc"
+                    result = subprocess.run(command, capture_output=True, text=True, timeout=300, env=env)
+                    deep = True
             if result.returncode:
                 raise RuntimeError(f"rsync failed ({result.returncode}): {result.stderr.strip()}")
             if session_id and not (stage / session_id).is_dir():
@@ -386,12 +429,16 @@ def sync(data_home, host, server, remote, valid_session_id, session_id=None, bac
                 if not previous_error and str(old.get("last_error", "")).startswith(
                         ("Divergent transcript retained:", "Refusing unsafe archive path:")):
                     previous_error = old["last_error"]
-                if previous_error and integrity_error and integrity_error not in previous_error:
-                    integrity_error = f"{previous_error}; {integrity_error}"
+                current_integrity_error = integrity_error
+                if previous_error and integrity_error:
+                    prior_errors = previous_error.split("; ")
+                    integrity_error = "; ".join(dict.fromkeys(prior_errors + integrity_error.split("; ")))
                 else:
                     integrity_error = previous_error or integrity_error
                 message = str(exc)
-                if integrity_error and integrity_error != message:
+                if current_integrity_error and message == current_integrity_error:
+                    message = integrity_error
+                elif integrity_error and integrity_error != message:
                     message = f"{message}; Previous archive error: {integrity_error}"
                 failed_status = {"last_success": old.get("last_success"), "last_deep": old.get("last_deep"),
                                  "last_error": message, "last_attempt": datetime.now(timezone.utc).isoformat()}
@@ -437,18 +484,10 @@ def prune(data_home, host, server, days, dry_run, valid_session_id):
             marker = uncertain / session.name
             if marker.is_symlink() or marker.exists():
                 continue
-            metadata = session / "session.json"
-            if metadata.is_symlink():
+            timestamp = activity(session / "session.json")
+            if timestamp is None:
                 continue
-            try:
-                data = json.loads(metadata.read_text())
-                timestamp = data.get("last_activity_at") or data.get("created_at")
-                activity = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
-                if activity.tzinfo is None:
-                    continue
-            except (OSError, ValueError, TypeError, AttributeError):
-                continue
-            if activity < cutoff:
+            if timestamp < cutoff:
                 result.append(session.name)
                 if not dry_run:
                     forget_locked(data_home, host, state, session.name)

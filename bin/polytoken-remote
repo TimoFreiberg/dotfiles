@@ -133,7 +133,7 @@ def xdg_data_home() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
 
 
-def host_slug_from_server(server: str) -> str:
+def host_slug_from_server(server: str, resolve_archive: bool = True) -> str:
     config = host_config(server)
     explicit = config.get("id")
     if explicit is not None:
@@ -147,6 +147,8 @@ def host_slug_from_server(server: str) -> str:
     hostname = parsed.hostname or "remote"
     slug = re.sub(r"[^A-Za-z0-9._-]+", "_", hostname).strip("._-") or "remote"
     canonical_slug = f"{slug}-{hashlib.sha256(plain.encode()).hexdigest()[:12]}"
+    if not resolve_archive:
+        return canonical_slug
     legacy_slug = f"{slug}-{hashlib.sha256(('ssh://' + plain).encode()).hexdigest()[:12]}"
     data_home = xdg_data_home()
     def exists(host: str) -> bool:
@@ -915,7 +917,7 @@ def main() -> int:
     server = resolve_server(args.server, routed_server=routed_server)
     # Apply the route's remote_dir only when the route's server is actually being used.
     routed_remote_dir = route[1] if (route and server == route[0]) else ""
-    host_slug = host_slug_from_server(server)
+    host_slug = host_slug_from_server(server, resolve_archive=args.command not in ("new", "continue", "list"))
 
     if args.command == "new":
         return cmd_new(args, server, host_slug, routed_remote_dir=routed_remote_dir)

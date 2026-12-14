@@ -345,6 +345,139 @@ class ArchiveTests(unittest.TestCase):
             self.sync()
         self.assertEqual((self.archive / source.name / "log.jsonl").read_bytes(), b"first\n")
 
+    def test_targeted_divergence_forces_deep_full_retry_before_prune(self):
+        source = self.session()
+        log = source / "log.jsonl"
+        marker = self.state / "uncertain" / source.name
+        with mock.patch.object(archive, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(2022, 1, 1, tzinfo=timezone.utc)
+            self.sync()
+            timestamp = log.stat().st_mtime_ns
+            log.write_bytes(b"other\n")
+            os.utime(log, ns=(timestamp, timestamp))
+            with self.assertRaisesRegex(RuntimeError, "Divergent"):
+                self.sync(source.name)
+            (source / "session.json").write_text('{"last_activity_at":"2023-01-01T00:00:00Z"}')
+            clock.now.return_value = datetime(2026, 1, 1, tzinfo=timezone.utc)
+            with self.assertRaisesRegex(RuntimeError, "Divergent"):
+                archive.sync(self.data, self.host, self.server,
+                             lambda: ("fixture", [], str(self.source)), self.valid, background=True)
+            self.assertTrue(marker.exists())
+            self.assertEqual(archive.prune(self.data, self.host, self.server, 180, False, self.valid), [])
+            log.write_bytes(b"first\n")
+            os.utime(log, ns=(timestamp, timestamp))
+            archive.sync(self.data, self.host, self.server,
+                         lambda: ("fixture", [], str(self.source)), self.valid, background=True)
+            self.assertFalse(marker.exists())
+
+    def test_shorter_transcript_then_same_stat_divergence_forces_deep_retry(self):
+        source = self.session(log=b"first\n")
+        self.sync()
+        log = source / "log.jsonl"
+        timestamp = log.stat().st_mtime_ns
+        log.write_bytes(b"fir")
+        self.sync(source.name)
+        marker = self.state / "uncertain" / source.name
+        self.assertTrue(json.loads(marker.read_text())["verify_needed"])
+        log.write_bytes(b"other\n")
+        os.utime(log, ns=(timestamp, timestamp))
+        with self.assertRaisesRegex(RuntimeError, "Divergent"):
+            archive.sync(self.data, self.host, self.server,
+                         lambda: ("fixture", [], str(self.source)), self.valid, background=True)
+        self.assertTrue(marker.exists())
+
+    def test_fast_pull_cannot_clear_existing_uncertainty(self):
+        source = self.session()
+        marker = self.state / "uncertain" / source.name
+        with mock.patch.object(archive, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(2022, 1, 1, tzinfo=timezone.utc)
+            self.sync()
+            (source / "log.jsonl").write_bytes(b"first\nsecond\n")
+            self.sync()
+            self.assertFalse(json.loads(marker.read_text())["verify_needed"])
+            (source / "session.json").write_text('{"last_activity_at":"2023-01-01T00:00:00Z"}')
+            archive.sync(self.data, self.host, self.server,
+                         lambda: ("fixture", [], str(self.source)), self.valid, background=True)
+            self.assertTrue(marker.exists())
+            self.sync()
+            self.assertFalse(marker.exists())
+
+    def test_fast_pull_retains_protection_when_remote_and_stage_differ(self):
+        source = self.session()
+        marker = self.state / "uncertain" / source.name
+        log = source / "log.jsonl"
+        with mock.patch.object(archive, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(2022, 1, 1, tzinfo=timezone.utc)
+            self.sync()
+            log.write_bytes(b"first\nsecond\n")
+            self.sync()
+            timestamp = log.stat().st_mtime_ns
+            log.write_bytes(b"other\nsecond\n")
+            os.utime(log, ns=(timestamp, timestamp))
+            (source / "session.json").write_text('{"last_activity_at":"2023-01-01T00:00:00Z"}')
+            clock.now.return_value = datetime(2026, 1, 1, tzinfo=timezone.utc)
+            # Keep the daily check from masking the fast-path behavior.
+            status = self.state / "status.json"
+            data = json.loads(status.read_text())
+            data["last_deep"] = clock.now.return_value.isoformat()
+            status.write_text(json.dumps(data))
+            archive.sync(self.data, self.host, self.server,
+                         lambda: ("fixture", [], str(self.source)), self.valid, background=True)
+            self.assertTrue(marker.exists())
+            self.assertEqual(archive.prune(self.data, self.host, self.server, 180, False, self.valid), [])
+            with self.assertRaisesRegex(RuntimeError, "Divergent"):
+                self.sync()
+            self.assertTrue(marker.exists())
+
+    def test_missing_mismatch_does_not_force_deep_until_it_reappears(self):
+        source = self.session()
+        self.sync()
+        log = source / "log.jsonl"
+        log.write_bytes(b"other\n")
+        with self.assertRaisesRegex(RuntimeError, "Divergent"):
+            self.sync(source.name)
+        shutil.rmtree(source)
+        commands = []
+        def record(command, **kwargs):
+            commands.append(command.copy())
+            return self.local_rsync(command, **kwargs)
+        with mock.patch.object(archive.subprocess, "run", side_effect=record):
+            for _ in range(2):
+                archive.sync(self.data, self.host, self.server,
+                             lambda: ("fixture", [], str(self.source)), self.valid, background=True)
+            self.assertIn("-rt", commands[-1])
+            self.session(log=b"other\n")
+            with self.assertRaisesRegex(RuntimeError, "Divergent"):
+                archive.sync(self.data, self.host, self.server,
+                             lambda: ("fixture", [], str(self.source)), self.valid, background=True)
+        self.assertIn("-rt", commands[-2])
+        self.assertIn("-rtc", commands[-1])
+
+    def test_fifo_metadata_does_not_block_archive_or_prune(self):
+        source = self.session()
+        self.sync()
+        metadata = self.archive / source.name / "session.json"
+        metadata.unlink()
+        os.mkfifo(metadata)
+        stage_metadata = self.state / "stage" / source.name / "session.json"
+        stage_metadata.unlink()
+        os.mkfifo(stage_metadata)
+        results = []
+        def run():
+            try:
+                results.append(archive.copy_archive(
+                    self.state / "stage", self.archive, self.valid, self.state / "tombstones",
+                    self.state / "uncertain", self.state / "observed"))
+                results.append(archive.prune(self.data, self.host, self.server, 180, False, self.valid))
+            except Exception as exc:
+                results.append(exc)
+        worker = threading.Thread(target=run, daemon=True)
+        worker.start()
+        worker.join(2)
+        self.assertFalse(worker.is_alive(), "FIFO metadata blocked archive processing")
+        self.assertEqual(results[-1], [])
+        self.assertFalse(any(isinstance(value, Exception) for value in results))
+
     def test_prune_skips_malformed_metadata_and_uses_created_at(self):
         for sid in ("abcdef-bad", "abcdef-naive", "abcdef-link", "abcdef-created"):
             self.session(sid)
@@ -533,6 +666,22 @@ class ArchiveTests(unittest.TestCase):
         self.assertIsNone(status["last_error"])
         self.assertNotIn("integrity_error", status)
 
+    def test_integrity_errors_are_not_repeated_when_error_set_changes(self):
+        source = self.session()
+        extra = source / "extra.jsonl"
+        extra.write_bytes(b"hello\n")
+        self.sync()
+        (source / "log.jsonl").write_bytes(b"other\n")
+        with self.assertRaisesRegex(RuntimeError, "Divergent"):
+            self.sync()
+        extra.write_bytes(b"world\n")
+        with self.assertRaisesRegex(RuntimeError, "Divergent"):
+            self.sync()
+        status = json.loads((self.state / "status.json").read_text())
+        for name in ("log.jsonl", "extra.jsonl"):
+            self.assertEqual(status["integrity_error"].count(name), 1)
+            self.assertEqual(status["last_error"].count(name), 1)
+
     def test_status_recovers_malformed_and_does_not_attribute_other_session(self):
         self.session()
         self.sync()
@@ -581,6 +730,24 @@ class RemoteTests(unittest.TestCase):
             archive.archive_root(Path(self.tmp.name), current).mkdir(parents=True)
             with self.assertRaisesRegex(ValueError, "Both legacy and current"):
                 remote.host_slug_from_server(server)
+
+    def test_rex_commands_ignore_archive_name_conflict(self):
+        server = "ssh://user@legacy-host"
+        legacy = "legacy-host-" + remote.hashlib.sha256(server.encode()).hexdigest()[:12]
+        current = "legacy-host-" + remote.hashlib.sha256(server.removeprefix("ssh://").encode()).hexdigest()[:12]
+        archive.state_root(Path(self.tmp.name), legacy).mkdir(parents=True)
+        archive.archive_root(Path(self.tmp.name), current).mkdir(parents=True)
+        with mock.patch.object(remote, "configured_hosts", return_value=[]), \
+             mock.patch.object(remote, "match_route", return_value=None):
+            for command in ("new", "continue", "list"):
+                with self.subTest(command=command), \
+                     mock.patch.object(sys, "argv", ["ptr", "-S", server, command]), \
+                     mock.patch.object(remote, "cmd_" + command, return_value=0) as handler:
+                    self.assertEqual(remote.main(), 0)
+                    handler.assert_called_once()
+            with mock.patch.object(sys, "argv", ["ptr", "-S", server, "sync"]):
+                with self.assertRaisesRegex(ValueError, "Both legacy and current"):
+                    remote.main()
 
     def test_symlinked_command_can_import_archive_module(self):
         with tempfile.TemporaryDirectory() as directory:
