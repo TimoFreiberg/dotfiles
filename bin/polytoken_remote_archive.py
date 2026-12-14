@@ -335,7 +335,7 @@ def sync(data_home, host, server, remote, valid_session_id, session_id=None, bac
                 raise ValueError(f"Archive host {host!r} is bound to a different SSH source")
             if not source_file.exists():
                 atomic_write(source_file, source_identity.encode())
-            # The staging mirror can be deleted and rebuilt, while the archive is never a delete target.
+            # rsync --delete applies only to the staging mirror, never the archive.
             source = remote_path.rstrip("/")
             user, separator, hostname = target.rpartition("@")
             if not separator:
