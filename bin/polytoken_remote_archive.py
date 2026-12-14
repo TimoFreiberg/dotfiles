@@ -167,14 +167,21 @@ def copy_archive(stage, archive, valid_session_id, tombstones, uncertain, observ
         else:
             baseline = old_activity
             since = observed_now
-            atomic_write(marker, json.dumps({
-                "baseline": baseline.isoformat() if baseline else None,
-                "since": since.isoformat(),
-            }).encode())
+
+        def protect():
+            if not marker.exists():
+                atomic_write(marker, json.dumps({
+                    "baseline": baseline.isoformat() if baseline else None,
+                    "since": since.isoformat(),
+                }).encode())
+
         uncertain_history = new_activity is None or (old_activity is not None and new_activity < old_activity)
         recent_activity = (old_activity is not None and new_activity is not None and
                            new_activity > old_activity and last_observed is not None and
                            new_activity >= last_observed)
+        recovered = (not previous_marker or
+                     (new_activity is not None and new_activity >= since and
+                      (baseline is None or new_activity > baseline)))
         session_errors = len(errors)
         for root, dirs, files in os.walk(session, followlinks=False):
             relative = Path(root).relative_to(session)
@@ -202,6 +209,7 @@ def copy_archive(stage, archive, valid_session_id, tombstones, uncertain, observ
                     if not deep and source_stat.st_size == target_stat.st_size and source_stat.st_mtime_ns == target_stat.st_mtime_ns:
                         continue
                 # JSONL transcripts are append-only. Never replace a longer or divergent local copy.
+                unverified_append = False
                 if target.exists() and name.endswith(".jsonl"):
                     with source.open("rb") as incoming, target.open("rb") as existing:
                         matches = True
@@ -221,13 +229,21 @@ def copy_archive(stage, archive, valid_session_id, tombstones, uncertain, observ
                         continue
                     if target.stat().st_size == source.stat().st_size:
                         continue
-                    if not recent_activity:
-                        uncertain_history = True
+                    unverified_append = not recent_activity or not recovered
                 elif target.exists() and same_contents(source, target):
                     continue
                 elif not target.exists() and name.endswith(".jsonl") and had_history:
-                    if not recent_activity:
-                        uncertain_history = True
+                    unverified_append = not recent_activity or not recovered
+                if unverified_append:
+                    uncertain_history = True
+                    # Persist the latest unverified history before replacing the transcript.
+                    if previous_marker and observed_now > since:
+                        since = observed_now
+                        atomic_write(marker, json.dumps({
+                            "baseline": baseline.isoformat() if baseline else None,
+                            "since": since.isoformat(),
+                        }).encode())
+                protect()
                 with tempfile.NamedTemporaryFile(dir=target_dir, delete=False) as stream:
                     temporary = Path(stream.name)
                     try:
@@ -248,6 +264,8 @@ def copy_archive(stage, archive, valid_session_id, tombstones, uncertain, observ
                     incoming = session / (Path(root) / name).relative_to(destination)
                     if incoming.is_symlink() or not incoming.is_file():
                         uncertain_history = True
+        if uncertain_history or len(errors) != session_errors:
+            protect()
         # Record the observation before clearing the marker, so an interruption stays safe.
         atomic_write(observation, observed_now.isoformat().encode())
         # A prior interruption or uncertainty requires newer evidence before pruning.
@@ -255,7 +273,7 @@ def copy_archive(stage, archive, valid_session_id, tombstones, uncertain, observ
                      (new_activity is not None and new_activity >= since and
                       (baseline is None or new_activity > baseline)))
         if not uncertain_history and len(errors) == session_errors and recovered:
-            marker.unlink()
+            marker.unlink(missing_ok=True)
     return updated, errors
 
 
@@ -281,6 +299,7 @@ def sync(data_home, host, server, remote, valid_session_id, session_id=None, bac
         status_path = state / ("single-status.json" if session_id else "status.json")
         if status_path.is_symlink():
             raise ValueError(f"Refusing symlink status: {status_path}")
+        integrity_error = None
         try:
             stage = state / "stage"
             managed_directory(data_home, stage, create=True)
@@ -299,8 +318,7 @@ def sync(data_home, host, server, remote, valid_session_id, session_id=None, bac
             observed = state / "observed"
             managed_directory(data_home, uncertain, create=True)
             managed_directory(data_home, observed, create=True)
-            deep = (not background or deep_due or bool(old_status.get("last_error")) or
-                    any(uncertain.iterdir()))
+            deep = not background or deep_due or bool(old_status.get("last_error"))
             for sid in forgotten:
                 remove_local_session(stage / sid)
                 remove_local_session(saved / sid)
@@ -351,7 +369,8 @@ def sync(data_home, host, server, remote, valid_session_id, session_id=None, bac
             managed_directory(data_home, saved, create=True)
             updated, errors = copy_archive(stage, saved, valid_session_id, tombstones, uncertain, observed, session_id, deep)
             if errors:
-                raise RuntimeError("; ".join(errors))
+                integrity_error = "; ".join(errors)
+                raise RuntimeError(integrity_error)
             now = datetime.now(timezone.utc).isoformat()
             status = {"last_success": now, "last_error": None, "last_deep": now if deep else last_deep}
             if session_id:
@@ -363,8 +382,21 @@ def sync(data_home, host, server, remote, valid_session_id, session_id=None, bac
                 old = read_status(status_path)
                 if session_id and old.get("session_id") != session_id:
                     old = {}
+                previous_error = old.get("integrity_error")
+                if not previous_error and str(old.get("last_error", "")).startswith(
+                        ("Divergent transcript retained:", "Refusing unsafe archive path:")):
+                    previous_error = old["last_error"]
+                if previous_error and integrity_error and integrity_error not in previous_error:
+                    integrity_error = f"{previous_error}; {integrity_error}"
+                else:
+                    integrity_error = previous_error or integrity_error
+                message = str(exc)
+                if integrity_error and integrity_error != message:
+                    message = f"{message}; Previous archive error: {integrity_error}"
                 failed_status = {"last_success": old.get("last_success"), "last_deep": old.get("last_deep"),
-                                 "last_error": str(exc), "last_attempt": datetime.now(timezone.utc).isoformat()}
+                                 "last_error": message, "last_attempt": datetime.now(timezone.utc).isoformat()}
+                if integrity_error:
+                    failed_status["integrity_error"] = integrity_error
                 if session_id:
                     failed_status["session_id"] = session_id
                 atomic_write(status_path, json.dumps(failed_status).encode())

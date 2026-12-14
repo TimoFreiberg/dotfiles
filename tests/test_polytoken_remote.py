@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timezone
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -427,6 +428,77 @@ class ArchiveTests(unittest.TestCase):
         self.assertTrue((self.state / "uncertain" / source.name).exists())
         self.assertEqual(archive.prune(self.data, self.host, self.server, 180, False, self.valid), [])
 
+    def exercise_later_unverified_append(self, interrupted, new_transcript=False):
+        source = self.session(log=b"a", date="2020-01-01T00:00:00Z")
+        log = source / "log.jsonl"
+        metadata = source / "session.json"
+        marker = self.state / "uncertain" / source.name
+        with mock.patch.object(archive, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(2022, 1, 1, tzinfo=timezone.utc)
+            self.sync()
+            with mock.patch.object(archive, "atomic_write", wraps=archive.atomic_write) as writes:
+                self.sync()
+                self.assertNotIn(marker, [call.args[0] for call in writes.call_args_list])
+            log.write_bytes(b"ab")
+            self.sync()
+            self.assertEqual(json.loads(marker.read_text())["since"], "2022-01-01T00:00:00+00:00")
+            clock.now.return_value = datetime(2025, 1, 1, tzinfo=timezone.utc)
+            with mock.patch.object(archive, "atomic_write", wraps=archive.atomic_write) as writes:
+                self.sync()
+                self.assertNotIn(marker, [call.args[0] for call in writes.call_args_list])
+            clock.now.return_value = datetime(2026, 1, 1, tzinfo=timezone.utc)
+            if new_transcript:
+                log = source / "new.jsonl"
+            log.write_bytes(b"abc")
+            metadata.write_text('{"last_activity_at":"2023-01-01T00:00:00Z"}')
+            if interrupted:
+                original = archive.os.replace
+                def interrupt_after_replace(src, dst):
+                    original(src, dst)
+                    if Path(dst) == self.archive / source.name / "log.jsonl":
+                        raise OSError("interrupted")
+                with mock.patch.object(archive.os, "replace", side_effect=interrupt_after_replace):
+                    with self.assertRaisesRegex(OSError, "interrupted"):
+                        self.sync()
+            else:
+                self.sync()
+            self.assertEqual(json.loads(marker.read_text())["since"], "2026-01-01T00:00:00+00:00")
+            self.sync()
+            self.assertTrue(marker.exists())
+            self.assertEqual((self.archive / source.name / log.name).read_bytes(), b"abc")
+            self.assertEqual(archive.prune(self.data, self.host, self.server, 180, False, self.valid), [])
+
+    def test_later_unverified_append_advances_protection(self):
+        self.exercise_later_unverified_append(interrupted=False)
+
+    def test_interrupted_later_unverified_append_advances_protection(self):
+        self.exercise_later_unverified_append(interrupted=True)
+
+    def test_new_unverified_transcript_advances_protection(self):
+        self.exercise_later_unverified_append(interrupted=False, new_transcript=True)
+
+    def test_uncertain_or_deleted_session_does_not_force_deep_sync(self):
+        source = self.session()
+        self.sync()
+        (source / "log.jsonl").write_bytes(b"first\nsecond\n")
+        self.sync()
+        marker = self.state / "uncertain" / source.name
+        self.assertTrue(marker.exists())
+        commands = []
+        def record(command, **kwargs):
+            commands.append(command)
+            return self.local_rsync(command, **kwargs)
+        with mock.patch.object(archive.subprocess, "run", side_effect=record):
+            for deleted in (False, True):
+                if deleted:
+                    shutil.rmtree(source)
+                archive.sync(self.data, self.host, self.server,
+                             lambda: ("fixture", [], str(self.source)), self.valid, background=True)
+                self.assertIn("-rt", commands[-1])
+                self.assertNotIn("-rtc", commands[-1])
+                self.assertTrue(marker.exists())
+                self.assertEqual(archive.prune(self.data, self.host, self.server, 180, False, self.valid), [])
+
     def test_background_retry_after_divergence_uses_checksums(self):
         source = self.session()
         self.sync()
@@ -440,6 +512,26 @@ class ArchiveTests(unittest.TestCase):
             archive.sync(self.data, self.host, self.server,
                          lambda: ("fixture", [], str(self.source)), self.valid, background=True)
         self.assertIn("Divergent", json.loads((self.state / "status.json").read_text())["last_error"])
+        failure = subprocess.CompletedProcess([], 12, "", "connection lost")
+        with mock.patch.object(archive.subprocess, "run", return_value=failure):
+            with self.assertRaisesRegex(RuntimeError, "connection lost"):
+                archive.sync(self.data, self.host, self.server,
+                             lambda: ("fixture", [], str(self.source)), self.valid, background=True)
+        status = json.loads((self.state / "status.json").read_text())
+        self.assertIn("connection lost", status["last_error"])
+        self.assertIn("Divergent", status["last_error"])
+        log.write_bytes(b"first\n")
+        commands = []
+        def record(command, **kwargs):
+            commands.append(command)
+            return self.local_rsync(command, **kwargs)
+        with mock.patch.object(archive.subprocess, "run", side_effect=record):
+            archive.sync(self.data, self.host, self.server,
+                         lambda: ("fixture", [], str(self.source)), self.valid, background=True)
+        self.assertIn("-rtc", commands[-1])
+        status = json.loads((self.state / "status.json").read_text())
+        self.assertIsNone(status["last_error"])
+        self.assertNotIn("integrity_error", status)
 
     def test_status_recovers_malformed_and_does_not_attribute_other_session(self):
         self.session()
