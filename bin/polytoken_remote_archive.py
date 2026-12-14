@@ -55,6 +55,17 @@ def managed_directory(data_home, path, create=False):
             raise ValueError(f"Not a directory: {current}")
 
 
+def read_host_state(data_home, host, server):
+    state = state_root(data_home, host)
+    managed_directory(data_home, state)
+    identity = state / "server"
+    if identity.is_symlink():
+        raise ValueError(f"Refusing symlink identity: {identity}")
+    if identity.exists() and identity.read_text() != server.removeprefix("ssh://"):
+        raise ValueError(f"Archive host {host!r} already belongs to {identity.read_text()!r}")
+    return state
+
+
 @contextmanager
 def host_lock(data_home, host, server, background=False):
     state = state_root(data_home, host)
@@ -76,10 +87,7 @@ def host_lock(data_home, host, server, background=False):
             fcntl.flock(queue, fcntl.LOCK_UN)
         identity = state / "server"
         canonical = server.removeprefix("ssh://")
-        if identity.is_symlink():
-            raise ValueError(f"Refusing symlink identity: {identity}")
-        if identity.exists() and identity.read_text() != canonical:
-            raise ValueError(f"Archive host {host!r} already belongs to {identity.read_text()!r}")
+        read_host_state(data_home, host, server)
         if not identity.exists():
             atomic_write(identity, canonical.encode())
         yield state
@@ -111,8 +119,10 @@ def activity(path):
         return None
 
 
-def copy_archive(stage, archive, valid_session_id, tombstones, session_id=None, deep=True):
+def copy_archive(stage, archive, valid_session_id, tombstones, uncertain, observed, session_id=None, deep=True):
     ensure_real_directory(archive)
+    ensure_real_directory(uncertain)
+    ensure_real_directory(observed)
     updated = 0
     errors = []
     for session in sorted(stage.iterdir()):
@@ -124,6 +134,48 @@ def copy_archive(stage, archive, valid_session_id, tombstones, session_id=None, 
             continue
         destination = archive / session.name
         ensure_real_directory(destination)
+        had_history = any(destination.iterdir())
+        marker = uncertain / session.name
+        observation = observed / session.name
+        if marker.is_symlink() or observation.is_symlink():
+            raise ValueError(f"Refusing symlink sync state for: {session.name}")
+        try:
+            last_observed = datetime.fromisoformat(observation.read_text())
+            if last_observed.tzinfo is None:
+                last_observed = None
+        except (OSError, ValueError):
+            last_observed = None
+        local_metadata = destination / "session.json"
+        remote_metadata = session / "session.json"
+        old_activity = None if local_metadata.is_symlink() else activity(local_metadata)
+        new_activity = None if remote_metadata.is_symlink() else activity(remote_metadata)
+        previous_marker = marker.exists()
+        observed_now = datetime.now(timezone.utc)
+        if previous_marker:
+            try:
+                marker_data = json.loads(marker.read_text())
+                baseline = marker_data["baseline"]
+                since = datetime.fromisoformat(marker_data["since"])
+                if since.tzinfo is None:
+                    raise ValueError("Unzoned uncertainty timestamp")
+                baseline = datetime.fromisoformat(baseline) if baseline is not None else None
+                if baseline is not None and baseline.tzinfo is None:
+                    raise ValueError("Unzoned baseline")
+            except (OSError, ValueError, TypeError, KeyError):
+                baseline = datetime.max.replace(tzinfo=timezone.utc)
+                since = baseline
+        else:
+            baseline = old_activity
+            since = observed_now
+            atomic_write(marker, json.dumps({
+                "baseline": baseline.isoformat() if baseline else None,
+                "since": since.isoformat(),
+            }).encode())
+        uncertain_history = new_activity is None or (old_activity is not None and new_activity < old_activity)
+        recent_activity = (old_activity is not None and new_activity is not None and
+                           new_activity > old_activity and last_observed is not None and
+                           new_activity >= last_observed)
+        session_errors = len(errors)
         for root, dirs, files in os.walk(session, followlinks=False):
             relative = Path(root).relative_to(session)
             dirs[:] = [name for name in dirs if not is_credential(name) and not (Path(root) / name).is_symlink()]
@@ -142,8 +194,9 @@ def copy_archive(stage, archive, valid_session_id, tombstones, session_id=None, 
                 if target.exists():
                     if name == "session.json":
                         # Prune must not use activity older than the retained archive.
-                        old_activity, new_activity = activity(target), activity(source)
-                        if old_activity is None or new_activity is None or new_activity < old_activity:
+                        target_activity = old_activity if not relative.parts else activity(target)
+                        source_activity = new_activity if not relative.parts else activity(source)
+                        if source_activity is None or (target_activity is not None and source_activity < target_activity):
                             continue
                     source_stat, target_stat = source.stat(), target.stat()
                     if not deep and source_stat.st_size == target_stat.st_size and source_stat.st_mtime_ns == target_stat.st_mtime_ns:
@@ -160,12 +213,21 @@ def copy_archive(stage, archive, valid_session_id, tombstones, session_id=None, 
                             if len(a) < 1024 * 1024 or len(b) < 1024 * 1024:
                                 break
                     if not matches:
+                        uncertain_history = True
                         errors.append(f"Divergent transcript retained: {target}")
                         continue
-                    if target.stat().st_size >= source.stat().st_size:
+                    if target.stat().st_size > source.stat().st_size:
+                        uncertain_history = True
                         continue
+                    if target.stat().st_size == source.stat().st_size:
+                        continue
+                    if not recent_activity:
+                        uncertain_history = True
                 elif target.exists() and same_contents(source, target):
                     continue
+                elif not target.exists() and name.endswith(".jsonl") and had_history:
+                    if not recent_activity:
+                        uncertain_history = True
                 with tempfile.NamedTemporaryFile(dir=target_dir, delete=False) as stream:
                     temporary = Path(stream.name)
                     try:
@@ -179,6 +241,21 @@ def copy_archive(stage, archive, valid_session_id, tombstones, session_id=None, 
                     finally:
                         temporary.unlink(missing_ok=True)
                 updated += 1
+        for root, dirs, files in os.walk(destination, followlinks=False):
+            dirs[:] = [name for name in dirs if not (Path(root) / name).is_symlink()]
+            for name in files:
+                if name.endswith(".jsonl"):
+                    incoming = session / (Path(root) / name).relative_to(destination)
+                    if incoming.is_symlink() or not incoming.is_file():
+                        uncertain_history = True
+        # Record the observation before clearing the marker, so an interruption stays safe.
+        atomic_write(observation, observed_now.isoformat().encode())
+        # A prior interruption or uncertainty requires newer evidence before pruning.
+        recovered = (not previous_marker or
+                     (new_activity is not None and new_activity >= since and
+                      (baseline is None or new_activity > baseline)))
+        if not uncertain_history and len(errors) == session_errors and recovered:
+            marker.unlink()
     return updated, errors
 
 
@@ -187,6 +264,14 @@ def remove_local_session(path):
         path.unlink()
     elif path.exists():
         shutil.rmtree(path)
+
+
+def read_status(path):
+    try:
+        value = json.loads(path.read_text())
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def sync(data_home, host, server, remote, valid_session_id, session_id=None, background=False):
@@ -204,16 +289,23 @@ def sync(data_home, host, server, remote, valid_session_id, session_id=None, bac
             forgotten = [entry.name for entry in tombstones.iterdir() if valid_session_id(entry.name)]
             saved = archive_root(data_home, host)
             managed_directory(data_home, saved)
-            old_status = json.loads(status_path.read_text()) if status_path.exists() else {}
+            old_status = read_status(status_path)
             last_deep = old_status.get("last_deep")
             try:
                 deep_due = datetime.now(timezone.utc) - datetime.fromisoformat(last_deep) >= timedelta(days=1)
             except (TypeError, ValueError):
                 deep_due = True
-            deep = not background or deep_due
+            uncertain = state / "uncertain"
+            observed = state / "observed"
+            managed_directory(data_home, uncertain, create=True)
+            managed_directory(data_home, observed, create=True)
+            deep = (not background or deep_due or bool(old_status.get("last_error")) or
+                    any(uncertain.iterdir()))
             for sid in forgotten:
                 remove_local_session(stage / sid)
                 remove_local_session(saved / sid)
+                remove_local_session(uncertain / sid)
+                remove_local_session(observed / sid)
             if session_id and session_id in forgotten:
                 raise RuntimeError(f"Session {session_id} was forgotten locally")
             target, ssh_options, remote_path = remote()
@@ -257,7 +349,7 @@ def sync(data_home, host, server, remote, valid_session_id, session_id=None, bac
             if session_id and not (stage / session_id).is_dir():
                 raise RuntimeError(f"Remote session {session_id} not found")
             managed_directory(data_home, saved, create=True)
-            updated, errors = copy_archive(stage, saved, valid_session_id, tombstones, session_id, deep)
+            updated, errors = copy_archive(stage, saved, valid_session_id, tombstones, uncertain, observed, session_id, deep)
             if errors:
                 raise RuntimeError("; ".join(errors))
             now = datetime.now(timezone.utc).isoformat()
@@ -268,7 +360,9 @@ def sync(data_home, host, server, remote, valid_session_id, session_id=None, bac
             return updated
         except Exception as exc:
             try:
-                old = json.loads(status_path.read_text()) if status_path.exists() else {}
+                old = read_status(status_path)
+                if session_id and old.get("session_id") != session_id:
+                    old = {}
                 failed_status = {"last_success": old.get("last_success"), "last_deep": old.get("last_deep"),
                                  "last_error": str(exc), "last_attempt": datetime.now(timezone.utc).isoformat()}
                 if session_id:
@@ -280,7 +374,7 @@ def sync(data_home, host, server, remote, valid_session_id, session_id=None, bac
 
 
 def forget_locked(data_home, host, state, session_id):
-    roots = (archive_root(data_home, host), state / "stage")
+    roots = (archive_root(data_home, host), state / "stage", state / "uncertain", state / "observed")
     for root in roots:
         managed_directory(data_home, root)
     tombstones = state / "tombstones"
@@ -300,11 +394,16 @@ def prune(data_home, host, server, days, dry_run, valid_session_id):
     result = []
     with host_lock(data_home, host, server) as state:
         archive = archive_root(data_home, host)
+        uncertain = state / "uncertain"
         managed_directory(data_home, archive)
+        managed_directory(data_home, uncertain)
         if not archive.exists():
             return result
         for session in sorted(archive.iterdir()):
             if session.is_symlink() or not session.is_dir() or not valid_session_id(session.name):
+                continue
+            marker = uncertain / session.name
+            if marker.is_symlink() or marker.exists():
                 continue
             metadata = session / "session.json"
             if metadata.is_symlink():

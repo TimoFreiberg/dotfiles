@@ -924,18 +924,18 @@ def main() -> int:
     if args.command == "sync":
         return cmd_sync(args, server, host_slug)
     if args.command == "sync-status":
-        with archive.host_lock(xdg_data_home(), host_slug, server) as state:
-            for label, name in (("Full archive", "status.json"), ("Single session", "single-status.json")):
-                status_path = state / name
-                if status_path.is_symlink():
-                    raise ValueError(f"Refusing symlink status: {status_path}")
-                if not status_path.exists():
-                    print(f"{host_slug} - {label}: no sync result")
-                    continue
-                status = json.loads(status_path.read_text())
-                print(f"{host_slug} - {label}:")
-                for key, value in status.items():
-                    print(f"  {key.replace('_', ' ').capitalize()}: {value if value is not None else 'none'}")
+        state = archive.read_host_state(xdg_data_home(), host_slug, server)
+        for label, name in (("Full archive", "status.json"), ("Single session", "single-status.json")):
+            status_path = state / name
+            if status_path.is_symlink():
+                raise ValueError(f"Refusing symlink status: {status_path}")
+            if not status_path.exists():
+                print(f"{host_slug} - {label}: no sync result")
+                continue
+            status = json.loads(status_path.read_text())
+            print(f"{host_slug} - {label}:")
+            for key, value in status.items():
+                print(f"  {key.replace('_', ' ').capitalize()}: {value if value is not None else 'none'}")
         return 0
     if args.command == "forget":
         validate_session_id(args.session_id)

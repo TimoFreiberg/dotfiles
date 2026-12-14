@@ -357,6 +357,104 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(archive.prune(self.data, self.host, self.server, 180, True, self.valid), ["abcdef-created"])
         self.assertEqual(archive.prune(self.data, self.host, self.server, 180, False, self.valid), ["abcdef-created"])
 
+    def test_uncertain_appends_and_rollbacks_are_not_pruned(self):
+        source = self.session()
+        self.sync()
+        log = source / "log.jsonl"
+        metadata = source / "session.json"
+        log.write_bytes(b"first\nsecond\n")
+        metadata.write_text('{"last_activity_at":"invalid"}')
+        self.sync()
+        marker = self.state / "uncertain" / source.name
+        self.assertTrue(marker.exists())
+        for dry_run in (True, False):
+            self.assertEqual(archive.prune(self.data, self.host, self.server, 180, dry_run, self.valid), [])
+        metadata.write_text('{"last_activity_at":"2020-01-01T00:00:00Z"}')
+        self.sync()
+        self.assertTrue(marker.exists())
+        metadata.write_text('{"last_activity_at":"2021-01-01T00:00:00Z"}')
+        self.sync()
+        self.assertTrue(marker.exists())
+        metadata.write_text('{"last_activity_at":"2999-01-01T00:00:00Z"}')
+        self.sync()
+        self.assertFalse(marker.exists())
+        log.write_bytes(b"first\n")
+        self.sync()
+        self.assertTrue(marker.exists())
+        self.assertEqual(archive.prune(self.data, self.host, self.server, 180, False, self.valid), [])
+
+    def test_historical_increase_does_not_validate_appended_history(self):
+        source = self.session()
+        self.sync()
+        (source / "log.jsonl").write_bytes(b"first\nsecond\n")
+        (source / "session.json").write_text('{"last_activity_at":"2021-01-01T00:00:00Z"}')
+        self.sync()
+        self.assertTrue((self.state / "uncertain" / source.name).exists())
+        self.assertEqual(archive.prune(self.data, self.host, self.server, 180, False, self.valid), [])
+
+    def test_recent_activity_allows_a_valid_append(self):
+        source = self.session()
+        self.sync()
+        (source / "log.jsonl").write_bytes(b"first\nsecond\n")
+        (source / "session.json").write_text('{"last_activity_at":"2999-01-01T00:00:00Z"}')
+        self.sync()
+        self.assertFalse((self.state / "uncertain" / source.name).exists())
+        self.assertEqual((self.archive / source.name / "log.jsonl").read_bytes(), b"first\nsecond\n")
+
+    def test_invalid_local_metadata_can_be_repaired(self):
+        source = self.session()
+        self.sync()
+        local_metadata = self.archive / source.name / "session.json"
+        local_metadata.write_text('{"last_activity_at":"invalid"}')
+        self.sync()
+        self.assertEqual(archive.activity(local_metadata), archive.activity(source / "session.json"))
+        self.assertFalse((self.state / "uncertain" / source.name).exists())
+
+    def test_interrupted_copy_preserves_uncertainty(self):
+        source = self.session()
+        self.sync()
+        (source / "log.jsonl").write_bytes(b"first\nsecond\n")
+        original = archive.os.replace
+        def interrupted(src, dst):
+            if Path(dst) == self.archive / source.name / "log.jsonl":
+                original(src, dst)
+                raise OSError("interrupted")
+            return original(src, dst)
+        with mock.patch.object(archive.os, "replace", side_effect=interrupted):
+            with self.assertRaisesRegex(OSError, "interrupted"):
+                self.sync()
+        self.sync()
+        self.assertTrue((self.state / "uncertain" / source.name).exists())
+        self.assertEqual(archive.prune(self.data, self.host, self.server, 180, False, self.valid), [])
+
+    def test_background_retry_after_divergence_uses_checksums(self):
+        source = self.session()
+        self.sync()
+        log = source / "log.jsonl"
+        timestamp = log.stat().st_mtime_ns
+        log.write_bytes(b"other\n")
+        os.utime(log, ns=(timestamp, timestamp))
+        with self.assertRaisesRegex(RuntimeError, "Divergent"):
+            self.sync()
+        with self.assertRaisesRegex(RuntimeError, "Divergent"):
+            archive.sync(self.data, self.host, self.server,
+                         lambda: ("fixture", [], str(self.source)), self.valid, background=True)
+        self.assertIn("Divergent", json.loads((self.state / "status.json").read_text())["last_error"])
+
+    def test_status_recovers_malformed_and_does_not_attribute_other_session(self):
+        self.session()
+        self.sync()
+        (self.state / "status.json").write_text("{")
+        self.sync()
+        self.assertIsNone(json.loads((self.state / "status.json").read_text())["last_error"])
+        self.sync("abcdef-test")
+        with self.assertRaisesRegex(RuntimeError, "not found"):
+            self.sync("abcdef-other")
+        status = json.loads((self.state / "single-status.json").read_text())
+        self.assertEqual(status["session_id"], "abcdef-other")
+        self.assertIsNone(status["last_success"])
+        self.assertIsNone(status["last_deep"])
+
     def test_real_rsync_remote_shell_handles_spaces(self):
         self.session()
         bindir = Path(self.tmp.name) / "bin"
@@ -470,6 +568,32 @@ class RemoteTests(unittest.TestCase):
             with mock.patch.object(sys, "argv", ["ptr", "-S", "host", "sync-status"]):
                 with self.assertRaisesRegex(ValueError, "symlink"):
                     remote.main()
+
+    def test_status_is_read_only_and_does_not_wait_for_sync(self):
+        data = Path(self.tmp.name)
+        state = archive.state_root(data, "host")
+        with mock.patch.object(remote, "match_route", return_value=None), \
+             mock.patch.object(remote, "configured_hosts", return_value=[]), \
+             mock.patch.object(sys, "argv", ["ptr", "-S", "host", "sync-status"]), \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(remote.main(), 0)
+            self.assertFalse(state.exists())
+            finished = threading.Event()
+            errors = []
+            def read_status():
+                try:
+                    remote.main()
+                except Exception as exc:
+                    errors.append(exc)
+                finally:
+                    finished.set()
+            with archive.host_lock(data, "host", "host"):
+                reader = threading.Thread(target=read_status)
+                reader.start()
+                was_nonblocking = finished.wait(2)
+            reader.join(5)
+            self.assertTrue(was_nonblocking)
+            self.assertEqual(errors, [])
 
     def test_background_launch_failures_do_not_escape(self):
         with mock.patch.object(remote.subprocess, "Popen", side_effect=OSError("unavailable")):

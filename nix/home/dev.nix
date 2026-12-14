@@ -86,10 +86,10 @@ in {
     source = config.lib.file.mkOutOfStoreSymlink "${cfg.repoDir}/bin/${baseNameOf name}";
   })) // {
     ".local/bin/polytoken-remote".source = pkgs.writeShellScript "polytoken-remote" ''
+      export PATH="${pkgs.rsync}/bin:$PATH"
       exec ${pkgs.python3}/bin/python3 "${cfg.repoDir}/bin/polytoken-remote" "$@"
     '';
   };
-  home.packages = [ pkgs.rsync ];
   launchd.agents.polytoken-remote-sync = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
     enable = true;
     config = {

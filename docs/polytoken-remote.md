@@ -30,9 +30,9 @@ The daemon and archive use `XDG_DATA_HOME`, or `$HOME/.local/share` when unset.
 Rex and the SSH login must see the same value. Set `remote_data_home` to an
 absolute path if their environments differ. The SSH destination can be a host,
 `user@host`, or an `ssh://` URL with a port. Home Manager supplies Python for
-`ptr`, installs rsync, and schedules configured hosts hourly via launchd on
-macOS or a systemd user timer on Linux. On macOS the scheduled job uses the
-system SSH client, including its Keychain support.
+`ptr`, supplies rsync to the wrapper, and schedules configured hosts hourly via
+launchd on macOS or a systemd user timer on Linux. On macOS the scheduled job
+uses the system SSH client, including its Keychain support.
 
 Archives live under `$XDG_DATA_HOME/polytoken/remote-sessions-v1/<host>/<id>`
 (defaulting to `$HOME/.local/share`). Plain hostnames keep their existing
@@ -65,8 +65,11 @@ automatic requests share one active pull and at most one waiting pull per host.
 and records a tombstone so later pulls do not restore it. `ptr -S example prune
 --older-than 180d --dry-run` lists old sessions; omit `--dry-run` to forget them.
 Prune uses `last_activity_at`, falling back to `created_at`, and skips sessions
-without a valid timezone-aware timestamp. Neither command deletes anything on
-the remote host. Tombstones are stored under
+without a valid timezone-aware timestamp. It also skips sessions when a pull
+cannot establish that the timestamp covers the retained transcript, including
+after an interrupted update. A later pull can clear this protection when it
+finds newer activity and a matching transcript. Neither command deletes anything
+on the remote host. Tombstones are stored under
 `$XDG_DATA_HOME/polytoken/remote-sync-v1/<host>/tombstones`; removing one
 manually allows a future sync to import that remote session again. Sync status,
 staging data, and source bindings are stored alongside the tombstones. Remote
