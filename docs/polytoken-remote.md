@@ -51,13 +51,13 @@ choosing between them. Listing and attaching to remote sessions still work, but
 background archive pulls fail until the ambiguity is resolved.
 
 Each `<host>` directory is bound to its recorded `server`, SSH target and port,
-and remote data path, not to the underlying machine itself. Changing the
+and remote data path, not to the underlying machine or account. Changing the
 configured SSH destination or `remote_data_home` requires a new `id`, and you
 should also choose a new `id` if you repoint an SSH config alias to a different
-host. An existing archive with no recorded source binds on its first sync
-attempt, before `rsync` finishes, so a failed first attempt can still record
-that binding. The archive and its private staging files can contain sensitive
-conversation data.
+host or account. An existing archive with no recorded source binds on its first
+sync attempt, before `rsync` finishes, so a failed first attempt can still
+record that binding. The archive and its private staging files can contain
+sensitive conversation data.
 
 An attachment starts a nonblocking host pull, repeats it every five minutes,
 and starts another pull when it ends. The hourly job runs independently. Use
@@ -73,12 +73,13 @@ update.
 
 Automatic pulls use size and modification time to skip unchanged files. An
 automatic pull runs a full checksum and content comparison when 24 hours have
-passed since the last successful full check, when the previous pull recorded an
-error, or when a session with a known transcript mismatch or path conflict is
-present (if a previously missing session reappears, it is checksummed before
-import). Until a full check runs, a same-size rewrite with an unchanged
-timestamp can go unnoticed. Manual `sync` always runs a full check. Concurrent
-automatic requests share one active pull and at most one waiting pull per host.
+passed since the last successful full check, when the previous host-wide pull
+recorded an error, or when a session with a known transcript mismatch or path
+conflict is present (if one of those flagged sessions was missing and reappears,
+it is checksummed before import). Until a full check runs, a same-size rewrite
+with an unchanged timestamp can go unnoticed. Manual `sync` always runs a full
+check. Concurrent automatic requests share one active pull and at most one
+waiting pull per host.
 
 `ptr -S example forget abcdef-name` deletes the local archive and staging copy
 and records a tombstone so later pulls do not restore it. `ptr -S example prune
