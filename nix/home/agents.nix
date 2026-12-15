@@ -16,8 +16,9 @@
   };
   home.file = let
     # Link skills individually so locally installed siblings can coexist.
+    # Import the whole root so sibling links resolve through the store.
     skills = root: lib.filterAttrs (name: _: builtins.pathExists (root + "/${name}/SKILL.md"))
-      (lib.mapAttrs (name: _: root + "/${name}") (builtins.readDir root));
+      (lib.mapAttrs (name: _: "${root}/${name}") (builtins.readDir root));
     shared = skills ../../.agents/skills // skills ../../agents/skills;
     installSkills = dir: lib.mapAttrs' (name: source:
       lib.nameValuePair "${dir}/${name}" { inherit source; }
