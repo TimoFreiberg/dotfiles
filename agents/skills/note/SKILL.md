@@ -17,10 +17,11 @@ description: "Use when the operator says `note: …`, wants to park a session ne
   neither exists, skip cleanly and report it.
 
 Identify `<repo>` from the primary repository name (not a named `jj` workspace
-directory like `w1`). `<id>` is the originating Polytoken session ID from
-verified context (`Session:` in the main session's prompt, or the parent ID
-passed explicitly when delegated, never a subagent's own ID or a guess; omit
-` ·session:<id>` if unavailable).
+directory like `w1`). Use `·session:<id>` for a verified ID of the
+originating conversation, including one explicitly passed by the parent.
+Never guess it or use a worker's ID. If unavailable, replace the whole tag
+with `·topic:<slug>`, a short kebab-case description of the session such as
+`·topic:repair-queue-recall`.
 
 ## Global inbox
 
@@ -43,8 +44,7 @@ if missing:
   a handoff. Keep uncertainty or a paused idea open instead of turning it into
   a commitment. Draft `<next action>` directly using `prose` in direct
   mode (no subagent), keeping the operator scanning their inbox later in mind.
-  The session ID is enough to recover full context through logs, so keep the
-  line short—just enough to recognize the task.
+  Make the action understandable even without access to the conversation.
 
 ## Per-repo technical TODO (cleanup card)
 

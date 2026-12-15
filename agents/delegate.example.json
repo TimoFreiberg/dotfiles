@@ -2,10 +2,13 @@
   "targets": {
     "neon":   { "cli": "agy",    "model": "gemini-4-neon-high" },
     "opus":   { "cli": "claude", "model": "opus" },
+    "terra":  { "cli": "codex",  "model": "gpt-6.1-terra" },
     "astra":  { "cli": "codex",  "model": "gpt-6.3-astra" }
   },
   "groups": {
     "docs": ["neon"],
+    "prose_editor": ["astra"],
+    "commit_reorganizer": ["terra"],
     "implementer": ["neon"],
     "review_routine": ["astra"],
     "review_thorough": ["astra", "opus", "neon"],

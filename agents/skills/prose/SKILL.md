@@ -5,31 +5,34 @@ description: "Use when writing, editing, or making nontrivial human-facing prose
 
 ## Writing and review
 
-Use the `delegate` skill for the `docs` group. Give the writer the draft or source material, the
-reader and purpose, and the absolute paths to this file and
-[references/voice.md](references/voice.md). Tell the writer what readers
-already know. Leave length and style to the writer. Writers and editors
-use the “Reducing tensorprose” section below and apply the relevant section
-of `voice.md`, which takes precedence. Verify claims against the evidence.
+If you are the assigned writer or editor, perform only your role. For a
+small direct edit or when delegation is unavailable, apply the guidance
+yourself and disclose any requested independent review you couldn't run.
+
+Use the `delegate` skill to launch a writer from `docs`. Give the writer the
+draft or source material, the reader and purpose, what readers already know,
+and absolute paths to this file and [references/voice.md](references/voice.md).
+Leave length and style to the writer. Apply “Reducing tensorprose” below,
+giving the relevant section of `voice.md` precedence. Verify claims against
+the evidence.
 
 For a range (default to the current change), polish changed comments, docs,
 and commit messages for someone who knows the product but not this change.
+For a writer-only pass, stop after the writer returns.
 
-Ask a separate read-only editor to review the draft. Pass both paths, the
-reader and purpose, and evidence for the claims. For a range, save
-`jj diff --git -r <range>` and `jj log -r <range> -T description` in a scratch
-file and pass its path. Include any material the editor cannot read directly.
-Flag unsupported claims and unfamiliar terminology. For PR descriptions,
-identify paragraphs that could be halved without losing a surface change,
-critical caveat, or non-obvious reason.
+For independent review, launch a fresh worker from `prose_editor` via
+`delegate`. Give only that worker the absolute path to
+[references/editor.md](references/editor.md) as its role instructions.
+Pass both style paths, the draft, reader, purpose, edit scope and evidence.
+For a range, save `jj diff --git -r <range>` and
+`jj log -r <range> -T description` in a scratch file and pass its path.
+Include any material the editor cannot read directly.
 
-Send findings back to the same writer. Preserve conditions, uncertainty and
-code accuracy. Reuse the editor for a second round if needed. Stop after two
-rounds or when the editor has all inputs and no material findings. Report
-any remaining gaps.
-
-If you are the delegated writer or editor, are editing a small piece directly,
-or lack delegation tools, apply the guidance yourself without delegating again.
+Check the editor's summary and limitations before relying on its findings.
+Supply missing inputs if possible. Send actionable findings back to the
+original writer and ask it to preserve facts, conditions and uncertainty.
+Resume the same editor for a second pass if needed. Stop after two rounds
+or a complete review with no material findings. Report any remaining gaps.
 
 # Reducing tensorprose
 

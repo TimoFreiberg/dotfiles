@@ -3,15 +3,15 @@ name: review-tiers
 description: "Review level rubric (routine, thorough, critical) shared by planning and orchestration."
 ---
 
-Judge the review level by risk, not size.
+Judge risk, not size. Use the `delegate` skill to resolve the entire
+Correctness batch once. Launch its reviewers in parallel. Other roles get
+one worker each.
 
-- **routine**: local, low-risk, easy-to-see correctness: docs, config,
-  mechanical edits, a contained fix with a direct test. Model group
-  `review_routine`; one reviewer covering everything; 2 rounds.
-- **thorough**: everything else, including public interfaces, persisted or
-  wire formats, concurrency, security, and error-handling policy. Model group
-  `review_thorough`; correctness reviewed in parallel with the first two models
-  in the group (`count: 2`), other roles once; 4 rounds.
-- **critical**: only when the operator explicitly asks. Model group
-  `review_critical`; correctness reviewed once per model in the group
-  (`count` = number of candidates), other roles once; 4 rounds.
+- **Routine** covers local changes whose correctness is easy to see, such as
+  docs, config or a contained fix with a direct test. Use `review_routine`
+  with `--count 1` for one combined reviewer. Cap at 2 rounds.
+- **Thorough** is the default for everything else, including public interfaces,
+  persisted formats, concurrency and error handling. Use `review_thorough`
+  with `--count 2` for the first two distinct families. Cap at 4 rounds.
+- **Critical** requires an explicit request. Use `review_critical` with
+  `--all` for every configured family. Cap at 4 rounds.

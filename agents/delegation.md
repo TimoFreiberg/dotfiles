@@ -21,6 +21,12 @@ or Claude Code and Antigravity's `--dangerously-skip-permissions`. Workers
 can read credentials and modify files. A reviewer's no-edit instruction
 isn't an enforced boundary. Use trusted workspaces.
 
+The example assigns independent prose review to `prose_editor` and planning
+a commit split to `commit_reorganizer`. The `implementer` still applies the
+split. Pick the first model for each role on each machine. If your local
+config predates these groups, add them and any new target aliases there.
+Home Manager preserves existing configs.
+
 ## Desktop, CLI and SSH
 
 Use the same host name in a desktop session and in its CLI. Both Codex and

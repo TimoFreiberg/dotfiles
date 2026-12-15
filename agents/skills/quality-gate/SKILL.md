@@ -57,9 +57,8 @@ parallel with the level's Correctness count):
     genuinely new post-implementation evidence).
   - **Where next (0–3 one-sentence options):** post notable open questions,
     `Human decisions` challenges, or `Where next` notes in a visible message
-    and call `conversation_update` as soon as this reviewer finishes so the
-    operator can chime in while repair continues (don't block waiting for a
-    reply).
+    as soon as this reviewer finishes. Use the host’s progress channel if
+    available so the operator can respond while repair continues.
 
 Repair implementers hold actionable findings to the plan or stated intent: a
 finding that asks for unrequested scope (a feature, workaround, or test coverage
@@ -153,9 +152,10 @@ update `<final>`.
 Skip when `Review artifacts:` is `none` or when Cleanup was deferred. To avoid
 adding latency, overlap planning with Cold PR review:
 
-- **In parallel with Cold PR review:** launch a read-only planner on
-  `<base>..<final>` to propose the cleanest atomic, buildable commit sequence
-  (or return `already atomic` to skip).
+- **In parallel with Cold PR review:** use `delegate` to launch one fresh
+  planner from `commit_reorganizer`. Ask it to inspect `<base>..<final>`
+  without edits and propose an atomic, buildable commit sequence or return
+  `already atomic` to skip.
 - **After Cold PR review's repair (if any) settles `<final>`:** if
   reorganization is needed, run one implementer (`implementer`) in a
   temporary `jj` workspace (`jj-workspaces`) to apply that split (folding
