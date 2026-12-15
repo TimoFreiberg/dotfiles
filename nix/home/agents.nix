@@ -14,18 +14,23 @@
   xdg.dataFile = {
     "polytoken/AGENTS.md".source = ../../config/polytoken/data-AGENTS.md;
   };
+  home.packages = with pkgs; [
+    antigravity-cli
+    claude-code
+    codex
+  ];
   home.file = let
     # Link skills individually so locally installed siblings can coexist.
     # Import the whole root so sibling links resolve through the store.
     skills = root: lib.filterAttrs (name: _: builtins.pathExists (root + "/${name}/SKILL.md"))
       (lib.mapAttrs (name: _: "${root}/${name}") (builtins.readDir root));
-    shared = skills ../../.agents/skills // skills ../../agents/skills;
+    shared = builtins.removeAttrs (skills ../../.agents/skills // skills ../../agents/skills) [ "polytoken-logs" ];
     installSkills = dir: lib.mapAttrs' (name: source:
       lib.nameValuePair "${dir}/${name}" { inherit source; }
     ) shared;
   in installSkills ".agents/skills" // installSkills ".claude/skills" // {
     ".local/bin/delegate".source = pkgs.writeShellScript "delegate" ''
-      export PATH="$PATH:$HOME/.local/bin:$HOME/.nix-profile/bin"
+      export PATH="$PATH:$HOME/.nix-profile/bin:$HOME/.local/bin:${lib.makeBinPath [ pkgs.antigravity-cli pkgs.claude-code pkgs.codex ]}"
       exec ${pkgs.python3}/bin/python3 "${config.dotfiles.repoDir}/bin/delegate" "$@"
     '';
   };
