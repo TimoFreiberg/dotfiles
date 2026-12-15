@@ -3,6 +3,7 @@
   xdg.configFile = {
     "polytoken/hooks.json".source = ../../config/polytoken/hooks.json;
     "polytoken/skills".source = ../../agents/skills;
+    "polytoken/themes".source = ../../config/polytoken/themes;
     "pi/agent/extensions/turn-diagnostics.ts".source = ../../agents/extensions/turn-diagnostics.ts;
     "pi/agent/extensions/local-context.ts".source = ../../agents/extensions/local-context.ts;
     "pi/agent/agents/general-purpose.md".source = ../../agents/agents/general-purpose.md;

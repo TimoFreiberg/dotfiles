@@ -1,0 +1,208 @@
+version: 1
+title: Orange Box
+
+palette:
+  dark:
+    base: { rgb: [38, 33, 32] }  # #262120
+    rail: { rgb: [30, 26, 24] }  # #1e1a18
+    text: { rgb: [235, 225, 205] }  # #ebe1cd
+    muted: { rgb: [175, 161, 141] }  # #afa18d
+    line: { rgb: [70, 60, 54] }  # #463c36
+    accent: { rgb: [243, 167, 98] }  # #f3a762
+    error: { rgb: [242, 112, 127] }  # #f2707f
+    success: { rgb: [184, 196, 122] }  # #b8c47a
+    selection: { rgb: [60, 53, 48] }  # #3c3530
+    panel: { rgb: [49, 43, 40] }  # #312b28
+    info: { rgb: [142, 201, 204] }  # #8ec9cc
+    warning: { rgb: [236, 201, 119] }  # #ecc977
+    link: { rgb: [142, 201, 204] }  # #8ec9cc
+    inline: { rgb: [179, 175, 224] }  # #b3afe0
+    keyword: { rgb: [243, 167, 98] }  # #f3a762
+    type: { rgb: [142, 201, 204] }  # #8ec9cc
+    function: { rgb: [236, 201, 119] }  # #ecc977
+    string: { rgb: [184, 196, 122] }  # #b8c47a
+    number: { rgb: [217, 165, 191] }  # #d9a5bf
+    comment: { rgb: [175, 161, 141] }  # #afa18d
+    added: { rgb: [168, 220, 192] }  # #a8dcc0
+    removed: { rgb: [242, 130, 112] }  # #f28270
+    punctuation: { rgb: [201, 190, 169] }  # #c9bea9
+    focus: { rgb: [48, 51, 49] }  # #303331
+    strong: { rgb: [80, 64, 52] }  # #504034
+    flash: { rgb: [51, 67, 50] }  # #334332
+    pulse: { rgb: [80, 41, 45] }  # #50292d
+    command: { rgb: [59, 40, 37] }  # #3b2825
+    shared: { rgb: [76, 48, 43] }  # #4c302b
+    slash: { rgb: [36, 51, 56] }  # #243338
+  light:
+    base: { rgb: [250, 243, 230] }  # #faf3e6
+    rail: { rgb: [240, 230, 214] }  # #f0e6d6
+    text: { rgb: [52, 42, 35] }  # #342a23
+    muted: { rgb: [101, 87, 69] }  # #655745
+    line: { rgb: [205, 189, 166] }  # #cdbda6
+    accent: { rgb: [152, 71, 9] }  # #984709
+    error: { rgb: [169, 46, 71] }  # #a92e47
+    success: { rgb: [82, 99, 25] }  # #526319
+    selection: { rgb: [232, 214, 191] }  # #e8d6bf
+    panel: { rgb: [245, 235, 218] }  # #f5ebda
+    info: { rgb: [36, 99, 105] }  # #246369
+    warning: { rgb: [129, 85, 7] }  # #815507
+    link: { rgb: [36, 99, 105] }  # #246369
+    inline: { rgb: [96, 79, 139] }  # #604f8b
+    keyword: { rgb: [152, 71, 9] }  # #984709
+    type: { rgb: [36, 99, 105] }  # #246369
+    function: { rgb: [128, 84, 4] }  # #805404
+    string: { rgb: [82, 99, 25] }  # #526319
+    number: { rgb: [137, 57, 101] }  # #893965
+    comment: { rgb: [109, 95, 77] }  # #6d5f4d
+    added: { rgb: [37, 99, 70] }  # #256346
+    removed: { rgb: [164, 55, 39] }  # #a43727
+    punctuation: { rgb: [89, 75, 61] }  # #594b3d
+    focus: { rgb: [227, 230, 217] }  # #e3e6d9
+    strong: { rgb: [223, 198, 169] }  # #dfc6a9
+    flash: { rgb: [225, 233, 206] }  # #e1e9ce
+    pulse: { rgb: [250, 215, 209] }  # #fad7d1
+    command: { rgb: [248, 229, 217] }  # #f8e5d9
+    shared: { rgb: [244, 212, 197] }  # #f4d4c5
+    slash: { rgb: [220, 235, 234] }  # #dcebea
+
+dark:
+  error: { fg: { $ref: "#/palette/dark/error" } }
+  warning: { fg: { $ref: "#/palette/dark/warning" } }
+  success: { fg: { $ref: "#/palette/dark/success" } }
+  info: { fg: { $ref: "#/palette/dark/info" } }
+  dim: { fg: { $ref: "#/palette/dark/muted" } }
+  accent: { fg: { $ref: "#/palette/dark/accent" }, b: true }
+  body: { fg: { $ref: "#/palette/dark/text" } }
+  muted: { fg: { $ref: "#/palette/dark/muted" } }
+  border: { fg: { $ref: "#/palette/dark/line" } }
+  focus_ring: { bg: { $ref: "#/palette/dark/focus" } }
+  app_background: { bg: { $ref: "#/palette/dark/base" } }
+  floating_window_background: { bg: { $ref: "#/palette/dark/rail" } }
+  expansion_indicator: { fg: { $ref: "#/palette/dark/text" }, b: true }
+  tool_detail_bar: { fg: { $ref: "#/palette/dark/muted" } }
+  user_message_background: { bg: { $ref: "#/palette/dark/panel" } }
+  prompt_reference_resolved: { fg: { $ref: "#/palette/dark/success" } }
+  prompt_reference_unresolved: { fg: { $ref: "#/palette/dark/error" } }
+  system_reminder_background: { fg: { $ref: "#/palette/dark/muted" }, bg: { $ref: "#/palette/dark/base" } }
+  assistant_message_background: { bg: { $ref: "#/palette/dark/base" } }
+  facet_chrome: { fg: { $ref: "#/palette/dark/type" }, b: true }
+  ask_user_question_chrome: { fg: { $ref: "#/palette/dark/warning" }, b: true }
+  subagent_chrome: { fg: { $ref: "#/palette/dark/link" }, b: true }
+  family_claude: { fg: { $ref: "#/palette/dark/accent" } }
+  family_openai: { fg: { $ref: "#/palette/dark/type" } }
+  family_gemini: { fg: { $ref: "#/palette/dark/keyword" } }
+  family_kimi: { fg: { $ref: "#/palette/dark/number" } }
+  family_ollama: { fg: { $ref: "#/palette/dark/string" } }
+  family_glm: { fg: { $ref: "#/palette/dark/inline" } }
+  family_deepseek: { fg: { $ref: "#/palette/dark/link" } }
+  family_mimo: { fg: { $ref: "#/palette/dark/warning" } }
+  family_minimax: { fg: { $ref: "#/palette/dark/error" } }
+  family_nvidia: { fg: { $ref: "#/palette/dark/success" } }
+  family_unknown: { fg: { $ref: "#/palette/dark/muted" } }
+  diff_added: { fg: { $ref: "#/palette/dark/added" } }
+  diff_removed: { fg: { $ref: "#/palette/dark/removed" } }
+  diff_context: { fg: { $ref: "#/palette/dark/punctuation" } }
+  diff_hunk_header: { fg: { $ref: "#/palette/dark/link" }, b: true }
+  code_keyword: { fg: { $ref: "#/palette/dark/keyword" } }
+  code_string: { fg: { $ref: "#/palette/dark/string" } }
+  code_comment: { fg: { $ref: "#/palette/dark/comment" }, i: true }
+  code_literal: { fg: { $ref: "#/palette/dark/inline" } }
+  code_type: { fg: { $ref: "#/palette/dark/type" } }
+  code_function: { fg: { $ref: "#/palette/dark/function" } }
+  code_operator: { fg: { $ref: "#/palette/dark/punctuation" } }
+  code_number: { fg: { $ref: "#/palette/dark/number" } }
+  code_punctuation: { fg: { $ref: "#/palette/dark/punctuation" } }
+  status_bar_model: { fg: { $ref: "#/palette/dark/text" }, b: true }
+  status_bar_facet: { fg: { $ref: "#/palette/dark/type" }, b: true }
+  status_bar_monitor: { fg: { $ref: "#/palette/dark/success" } }
+  status_bar_monitor_bypass_plus: { fg: { $ref: "#/palette/dark/error" } }
+  status_bar_label: { fg: { $ref: "#/palette/dark/muted" }, b: true }
+  status_bar_dirty: { fg: { $ref: "#/palette/dark/warning" } }
+  status_bar_block: { bg: { $ref: "#/palette/dark/rail" } }
+  sidebar_pane_state_indicator: { fg: { $ref: "#/palette/dark/success" }, b: true }
+  link: { fg: { $ref: "#/palette/dark/link" }, u: true }
+  code_inline: { fg: { $ref: "#/palette/dark/inline" } }
+  selected: { bg: { $ref: "#/palette/dark/selection" } }
+  selected_over_focus: { bg: { $ref: "#/palette/dark/strong" } }
+  prompt_selection: { bg: { $ref: "#/palette/dark/selection" } }
+  completion_flash: { bg: { $ref: "#/palette/dark/flash" } }
+  error_pulse: { bg: { $ref: "#/palette/dark/pulse" } }
+  goal_accent: { fg: { $ref: "#/palette/dark/keyword" }, b: true }
+  plugin_accent: { fg: { $ref: "#/palette/dark/type" }, b: true }
+  muted_emphasis: { fg: { $ref: "#/palette/dark/muted" }, i: true }
+  command_mode_background: { bg: { $ref: "#/palette/dark/command" } }
+  command_mode_background_bright: { bg: { $ref: "#/palette/dark/shared" } }
+  slash_mode_background: { bg: { $ref: "#/palette/dark/slash" } }
+  slash_mode_foreground: { fg: { $ref: "#/palette/dark/link" } }
+  border_focused: { fg: { $ref: "#/palette/dark/accent" } }
+
+light:
+  error: { fg: { $ref: "#/palette/light/error" } }
+  warning: { fg: { $ref: "#/palette/light/warning" } }
+  success: { fg: { $ref: "#/palette/light/success" } }
+  info: { fg: { $ref: "#/palette/light/info" } }
+  dim: { fg: { $ref: "#/palette/light/muted" } }
+  accent: { fg: { $ref: "#/palette/light/accent" }, b: true }
+  body: { fg: { $ref: "#/palette/light/text" } }
+  muted: { fg: { $ref: "#/palette/light/muted" } }
+  border: { fg: { $ref: "#/palette/light/line" } }
+  focus_ring: { bg: { $ref: "#/palette/light/focus" } }
+  app_background: { bg: { $ref: "#/palette/light/base" } }
+  floating_window_background: { bg: { $ref: "#/palette/light/rail" } }
+  expansion_indicator: { fg: { $ref: "#/palette/light/text" }, b: true }
+  tool_detail_bar: { fg: { $ref: "#/palette/light/muted" } }
+  user_message_background: { bg: { $ref: "#/palette/light/panel" } }
+  prompt_reference_resolved: { fg: { $ref: "#/palette/light/success" } }
+  prompt_reference_unresolved: { fg: { $ref: "#/palette/light/error" } }
+  system_reminder_background: { fg: { $ref: "#/palette/light/muted" }, bg: { $ref: "#/palette/light/base" } }
+  assistant_message_background: { bg: { $ref: "#/palette/light/base" } }
+  facet_chrome: { fg: { $ref: "#/palette/light/type" }, b: true }
+  ask_user_question_chrome: { fg: { $ref: "#/palette/light/warning" }, b: true }
+  subagent_chrome: { fg: { $ref: "#/palette/light/link" }, b: true }
+  family_claude: { fg: { $ref: "#/palette/light/accent" } }
+  family_openai: { fg: { $ref: "#/palette/light/type" } }
+  family_gemini: { fg: { $ref: "#/palette/light/keyword" } }
+  family_kimi: { fg: { $ref: "#/palette/light/number" } }
+  family_ollama: { fg: { $ref: "#/palette/light/string" } }
+  family_glm: { fg: { $ref: "#/palette/light/inline" } }
+  family_deepseek: { fg: { $ref: "#/palette/light/link" } }
+  family_mimo: { fg: { $ref: "#/palette/light/warning" } }
+  family_minimax: { fg: { $ref: "#/palette/light/error" } }
+  family_nvidia: { fg: { $ref: "#/palette/light/success" } }
+  family_unknown: { fg: { $ref: "#/palette/light/muted" } }
+  diff_added: { fg: { $ref: "#/palette/light/added" } }
+  diff_removed: { fg: { $ref: "#/palette/light/removed" } }
+  diff_context: { fg: { $ref: "#/palette/light/punctuation" } }
+  diff_hunk_header: { fg: { $ref: "#/palette/light/link" }, b: true }
+  code_keyword: { fg: { $ref: "#/palette/light/keyword" } }
+  code_string: { fg: { $ref: "#/palette/light/string" } }
+  code_comment: { fg: { $ref: "#/palette/light/comment" }, i: true }
+  code_literal: { fg: { $ref: "#/palette/light/inline" } }
+  code_type: { fg: { $ref: "#/palette/light/type" } }
+  code_function: { fg: { $ref: "#/palette/light/function" } }
+  code_operator: { fg: { $ref: "#/palette/light/punctuation" } }
+  code_number: { fg: { $ref: "#/palette/light/number" } }
+  code_punctuation: { fg: { $ref: "#/palette/light/punctuation" } }
+  status_bar_model: { fg: { $ref: "#/palette/light/text" }, b: true }
+  status_bar_facet: { fg: { $ref: "#/palette/light/type" }, b: true }
+  status_bar_monitor: { fg: { $ref: "#/palette/light/success" } }
+  status_bar_monitor_bypass_plus: { fg: { $ref: "#/palette/light/error" } }
+  status_bar_label: { fg: { $ref: "#/palette/light/muted" }, b: true }
+  status_bar_dirty: { fg: { $ref: "#/palette/light/warning" } }
+  status_bar_block: { bg: { $ref: "#/palette/light/rail" } }
+  sidebar_pane_state_indicator: { fg: { $ref: "#/palette/light/success" }, b: true }
+  link: { fg: { $ref: "#/palette/light/link" }, u: true }
+  code_inline: { fg: { $ref: "#/palette/light/inline" } }
+  selected: { bg: { $ref: "#/palette/light/selection" } }
+  selected_over_focus: { bg: { $ref: "#/palette/light/strong" } }
+  prompt_selection: { bg: { $ref: "#/palette/light/selection" } }
+  completion_flash: { bg: { $ref: "#/palette/light/flash" } }
+  error_pulse: { bg: { $ref: "#/palette/light/pulse" } }
+  goal_accent: { fg: { $ref: "#/palette/light/keyword" }, b: true }
+  plugin_accent: { fg: { $ref: "#/palette/light/type" }, b: true }
+  muted_emphasis: { fg: { $ref: "#/palette/light/muted" }, i: true }
+  command_mode_background: { bg: { $ref: "#/palette/light/command" } }
+  command_mode_background_bright: { bg: { $ref: "#/palette/light/shared" } }
+  slash_mode_background: { bg: { $ref: "#/palette/light/slash" } }
+  slash_mode_foreground: { fg: { $ref: "#/palette/light/link" } }
+  border_focused: { fg: { $ref: "#/palette/light/accent" } }
