@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+"""Resolve model groups and supervise one external CLI turn at a time."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess as sp
+import sys
+import time
+import uuid
+
+CONFIG = Path(os.getenv("XDG_CONFIG_HOME") or Path.home()/".config")/"delegate/config.json"
+ROOT = Path(os.getenv("XDG_STATE_HOME") or Path.home()/".local/state")/"delegate"
+CLIS = ("agy", "claude", "codex")
+LOGIN = {"agy": "agy login", "claude": "claude auth login", "codex": "codex login"}
+
+
+def save(folder, state):
+    tmp = folder/"state.tmp"
+    tmp.write_text(json.dumps(state) + "\n")
+    tmp.replace(folder/"state.json")
+
+
+def resolve(a):
+    if not CONFIG.is_file():
+        raise ValueError(f"copy agents/delegate.example.json from dotfiles to {CONFIG}")
+    config = json.loads(CONFIG.read_text())
+    names = config["groups"][a.group]
+    if not isinstance(names, list) or not names or a.count < 1:
+        raise ValueError("expected a nonempty group and positive count")
+    routes, seen = [], set()
+    for alias in names:
+        target = config["targets"][alias]
+        cli, model = target["cli"], target["model"]
+        if (cli not in CLIS or not isinstance(model, str) or not model.strip()
+                or model.startswith("-")):
+            raise ValueError(f"invalid target {alias}")
+        if cli in seen:
+            if a.all:
+                raise ValueError(f"duplicate family in {a.group}: {cli}")
+            continue
+        seen.add(cli)
+        native = cli == a.host and not a.portable
+        routes.append(dict(alias=alias, cli=cli, model=model,
+                           action="native" if native else "run"))
+        if not a.all and len(routes) == a.count:
+            break
+    if not a.all and len(routes) != a.count:
+        raise ValueError(f"{a.group} has only {len(routes)} distinct families")
+    for route in routes:
+        if route["action"] == "run":
+            route["run_id"] = uuid.uuid4().hex
+            folder = ROOT/route["run_id"]
+            folder.mkdir(parents=True)
+            save(folder, dict(route, status="ready", turn=0))
+    return dict(group=a.group, routes=routes)
+
+
+def command(s):
+    cli, model = s["cli"], s["model"]
+    session = s.get("session_id")
+    if cli == "codex":
+        return [cli, "exec"] + (["resume"] if session else []) + [
+            "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check",
+            "--model", model] + ([session] if session else []) + ["-"]
+    mode = ["-p", "--verbose"] if cli == "claude" else [
+        "--input-format", "stream-json", "--disable-slash-commands"]
+    return [cli, *mode, "--dangerously-skip-permissions", "--model", model,
+            "--output-format", "stream-json"] + (
+            ["--resume", session] if session else [])
+
+
+def event(cli, e, result):
+    if not isinstance(e, dict):
+        raise ValueError("expected JSON object")
+    if cli == "agy":
+        data = e.get("result") if e.get("event") == "result" else e
+        if not isinstance(data, dict):
+            raise ValueError("invalid agy result")
+        sid = data.get("conversation_id")
+        if e.get("event") in ("error", "result") or ("status" in data and "response" in data):
+            ok = data.get("status") == "SUCCESS" and e.get("event") != "error"
+            result.update(ok=ok, text=data.get("response"))
+            if not ok:
+                result["error"] = data.get("error") or data.get("response") or data.get("message")
+    elif cli == "claude":
+        sid = e.get("session_id")
+        if e.get("type") == "result":
+            result.update(ok=e.get("subtype") == "success" and not e.get("is_error"),
+                          text=e.get("result"), error=e.get("errors") or e.get("result"))
+    else:
+        sid = e.get("thread_id")
+        kind = e.get("type")
+        if kind == "item.completed":
+            item = e.get("item")
+            if not isinstance(item, dict) or not item.get("type"):
+                raise ValueError("invalid Codex item.completed event")
+            if item["type"] == "agent_message":
+                result["text"] = item.get("text")
+        elif kind == "turn.completed":
+            result["ok"] = True
+        elif kind in ("turn.failed", "error"):
+            result.update(ok=False, error=e.get("error") or e.get("message"))
+    return sid
+
+
+def login_alert(cli):
+    message = "Sign in with " + LOGIN[cli]
+    print(message, file=sys.stderr, flush=True)
+    if os.getenv("SSH_CONNECTION") or os.getenv("SSH_TTY"):
+        return
+    # A single outstanding alert per CLI, reset on successful completion.
+    marker = ROOT/(cli + ".login")
+    try:
+        marker.touch(exist_ok=False)
+    except FileExistsError:
+        return
+    cmd = (["osascript", "-e", f'display notification "{message}" with title "Delegate"']
+           if sys.platform == "darwin" else ["notify-send", "Delegate", message])
+    try:
+        sp.run(cmd, check=True, timeout=5, stdout=sp.DEVNULL)
+    except (OSError, sp.SubprocessError):
+        marker.unlink(missing_ok=True)
+
+
+def stop_group(proc):
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+            for _ in range(20):
+                proc.poll()
+                os.killpg(proc.pid, 0)
+                time.sleep(.05)
+        except ProcessLookupError:
+            break
+    proc.wait(timeout=3)
+
+
+def auth_failure(message):
+    return re.search(r"not logged in|please (?:run .{0,14}login|sign in|log in)|"
+                     r"login required|authentication required|refresh_token_expired|"
+                     r"session (?:has )?expired|invalid_grant|authentication_error",
+                     message, re.I)
+
+
+def supervise(folder, s, prompt, timeout):
+    turn = folder/str(s["turn"])
+    turn.mkdir()
+    s.update(status="running", artifacts=str(turn))
+    save(folder, s)
+    print(f'{s["run_id"]} {s["cli"]} {s["model"]}', file=sys.stderr, flush=True)
+    cancelled = False
+
+    def interrupt(*_):
+        nonlocal cancelled
+        cancelled = True
+
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, interrupt)
+    result = {}
+    seen_event = False
+    start = time.monotonic()
+    with (turn/"events.jsonl").open("wb") as out, (turn/"stderr").open("wb") as err:
+        with (turn/"input").open("w+") as inp:
+            (turn/"input").unlink()
+            if s["cli"] == "agy":
+                prompt = json.dumps(dict(event="user", message=dict(content=prompt))) + "\n"
+            inp.write(prompt)
+            inp.seek(0)
+            proc = sp.Popen(command(s), cwd=s["cwd"], stdin=inp, stdout=out,
+                            stderr=err, start_new_session=True)
+        try:
+            with (turn/"events.jsonl").open("rb") as stream:
+                while True:
+                    ended = proc.poll() is not None
+                    if cancelled or (turn/"cancel").exists():
+                        return "interrupted"
+                    elapsed = time.monotonic() - start
+                    if not ended and (elapsed > timeout or (elapsed > 90 and not seen_event)):
+                        return "timeout"
+                    pos = stream.tell()
+                    line = stream.readline()
+                    if not line and ended:
+                        break
+                    if not ended and not line.endswith(b"\n"):
+                        stream.seek(pos)
+                        time.sleep(.1)
+                        continue
+                    if line.strip():
+                        try:
+                            record = json.loads(line)
+                        except json.JSONDecodeError:
+                            if auth_failure(line.decode(errors="replace")):
+                                return "login_required"
+                            raise
+                        sid = event(s["cli"], record, result)
+                        seen_event = True
+                        if sid and sid != s.get("session_id"):
+                            if s.get("session_id") or not isinstance(sid, str) or sid.startswith("-"):
+                                raise ValueError("unexpected worker session ID")
+                            s["session_id"] = sid
+                            save(folder, s)
+        finally:
+            if proc.poll() is None:
+                stop_group(proc)
+            s["exit_code"] = proc.returncode
+    text = result.get("text")
+    if (proc.returncode == 0 and result.get("ok") and isinstance(text, str)
+            and text.strip() and s.get("session_id")):
+        (turn/"response").write_text(text)
+        (ROOT/(s["cli"] + ".login")).unlink(missing_ok=True)
+        return "completed"
+    if not result.get("ok") and result.get("error"):
+        s["error"] = str(result["error"])
+        if auth_failure(s["error"]):
+            return "login_required"
+    return "failed"
+
+
+def worker(a):
+    if not re.fullmatch("[0-9a-f]{32}", a.run_id):
+        raise ValueError("invalid run ID")
+    folder = ROOT/a.run_id
+    with (folder/"lock").open("a") as lock:
+        # Observers must never prevent a worker starting.
+        if a.op in ("status", "cancel"):
+            s = json.loads((folder/"state.json").read_text())
+            if s["status"] == "running":
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    pass
+                else:
+                    s = json.loads((folder/"state.json").read_text())
+                    if s["status"] == "running":
+                        s["status"] = "lost"
+            if a.op == "status":
+                if s.get("artifacts"):
+                    events = Path(s["artifacts"])/"events.jsonl"
+                    if events.exists():
+                        info = events.stat()
+                        s.update(event_bytes=info.st_size, last_activity=info.st_mtime)
+                return s
+            if s["status"] != "running":
+                raise ValueError("worker is not running")
+            (Path(s["artifacts"])/"cancel").touch()
+            return dict(s, cancel_requested=True)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("run already active")
+        s = json.loads((folder/"state.json").read_text())
+        if a.op == "resume" and s["status"] == "running":
+            raise ValueError("supervisor lost, verify worker exit before retrying")
+        if a.op == "resume" and not s.get("session_id"):
+            raise ValueError("no worker session to resume")
+        if a.op == "run":
+            if s["turn"]:
+                raise ValueError("route already started, use resume or resolve a new route")
+            s["cwd"] = str(a.cwd.resolve(strict=True))
+        prompt = sys.stdin.read() if a.prompt_file == "-" else Path(a.prompt_file).read_text()
+        if not prompt.strip() or a.timeout <= 0:
+            raise ValueError("need a nonempty prompt and positive timeout")
+        s["turn"] += 1
+        for key in ("error", "exit_code", "login", "artifacts"):
+            s.pop(key, None)
+        try:
+            s["status"] = supervise(folder, s, prompt, a.timeout)
+        except (OSError, ValueError, TypeError, KeyError, sp.SubprocessError) as exc:
+            s.update(status="failed", error=str(exc))
+        if s["status"] == "failed" and s.get("artifacts"):
+            stderr = Path(s["artifacts"])/"stderr"
+            if stderr.exists():
+                with stderr.open("rb") as f:
+                    f.seek(max(0, f.seek(0, 2) - 16384))
+                    if auth_failure(f.read().decode(errors="replace")):
+                        s["status"] = "login_required"
+        if s["status"] == "login_required":
+            s["login"] = LOGIN[s["cli"]]
+            login_alert(s["cli"])
+        save(folder, s)
+        if s["status"] == "completed":
+            return dict(s, response=(Path(s["artifacts"])/"response").read_text())
+        return s
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    subs = parser.add_subparsers(dest="op", required=True)
+    p = subs.add_parser("resolve", help="plan a batch without launching agents")
+    p.add_argument("group")
+    p.add_argument("--host", choices=CLIS, required=True)
+    p.add_argument("--portable", action="store_true")
+    size = p.add_mutually_exclusive_group()
+    size.add_argument("--count", type=int, default=1)
+    size.add_argument("--all", action="store_true")
+    for op in ("run", "resume", "status", "cancel"):
+        p = subs.add_parser(op)
+        p.add_argument("run_id")
+        if op == "run":
+            p.add_argument("--cwd", type=Path, default=Path.cwd())
+        if op in ("run", "resume"):
+            p.add_argument("--prompt-file", default="-", help="default: stdin")
+            p.add_argument("--timeout", type=int, default=1800, help="seconds")
+    a = parser.parse_args()
+    try:
+        data = resolve(a) if a.op == "resolve" else worker(a)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 2
+    print(json.dumps(data))
+    return int(a.op in ("run", "resume") and data["status"] != "completed")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -24,7 +24,7 @@ as this gets.
 3. Give a short overview of how the systems interact today and where the
    change lands, with file references.
 4. Quiz the operator on the overview, one question at a time, in the style
-   of @skill:review-quiz, favoring the parts their dump left out. Explain
+   of the `review-quiz` skill, favoring the parts their dump left out. Explain
    anything they don't know rather than grading it. Continue until they
    could explain the change to the touched systems' maintainers without
    notes; they can stop early.

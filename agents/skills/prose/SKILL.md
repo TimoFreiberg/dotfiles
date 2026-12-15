@@ -5,7 +5,7 @@ description: "Use when writing, editing, or making nontrivial human-facing prose
 
 ## Writing and review
 
-Give a writer in the docs model group the draft or source material, the
+Use the `delegate` skill for the `docs` group. Give the writer the draft or source material, the
 reader and purpose, and the absolute paths to this file and
 [references/voice.md](references/voice.md). Tell the writer what readers
 already know. Leave length and style to the writer. Writers and editors

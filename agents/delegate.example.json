@@ -1,0 +1,15 @@
+{
+  "targets": {
+    "neon":   { "cli": "agy",    "model": "gemini-4-neon-high" },
+    "opus":   { "cli": "claude", "model": "opus" },
+    "astra":  { "cli": "codex",  "model": "gpt-6.3-astra" }
+  },
+  "groups": {
+    "docs": ["neon"],
+    "implementer": ["neon"],
+    "review_routine": ["astra"],
+    "review_thorough": ["astra", "opus", "neon"],
+    "review_maintainer": ["opus"],
+    "review_critical": ["astra", "opus", "neon"]
+  }
+}

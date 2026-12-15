@@ -1,6 +1,6 @@
 ---
 name: plan-task
-description: "How to operate in the plan facet"
+description: "Use when writing an implementation plan for a task."
 ---
 
 Check for open decisions, hidden assumptions, or a cheaper change on another
@@ -10,9 +10,8 @@ assumptions. In-scope work that isn't planned needs an operator-approved
 deferral with bounds: what execution may do meanwhile and what it must not
 decide.
 
-Choose a review level per @skill:review-tiers, and open the plan with exactly
-"Execute with AT-skill:orchestrator(review level: <level>).", replacing `AT-`
-with `@`.
+Choose a review level per the `review-tiers` skill. Open the plan with
+“Execute with the `orchestrator` skill (review level: <level>).”
 
 Plan the simplest correct design that serves the task's goals, including the
 operator's stated ambition, operational constraints, and cheap human
@@ -48,7 +47,7 @@ Include a short `Human decisions` section (write `none` when empty) listing
 choices the operator explicitly made or confirmed, so downstream passes know
 what carries operator authority.
 
-Run `plan-reviewer` with `model_override: "mg:review_thorough"`, and ask it
+Use the `delegate` skill to launch a plan reviewer from `review_thorough`. Ask it
 to flag unnecessary machinery already in the plan, not just missing pieces,
 while respecting the distinction between lasting regression coverage and
 one-off verification.

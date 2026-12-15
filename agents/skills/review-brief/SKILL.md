@@ -17,14 +17,14 @@ treating the stated intent as claims to check rather than facts. Separate
 what code and tests establish from what is assumed or unverified; never
 imply that passing tests or reading the diff proves safety.
 
-- **Findings:** reviewers with `model_override: "mg:review_thorough"`, one
+- **Findings:** use the `delegate` skill with `review_thorough`, count 2, one
   per role. Correctness: does it do what it claims, is it wired up and
   reachable, would the tests fail if the behavior broke? Leanness: are we
   going galaxy-brained? Flag machinery, config, defensive code, and tests the
   change doesn't need. Each finding has `file:line`, quoted code, a severity
   (critical/high/medium/low), and a draft review comment the operator could
   post.
-- **Brief:** written through @skill:prose for a reader who knows the
+- **Brief:** written through the `prose` skill for a reader who knows the
   product but not this change. Skip any section with nothing to say.
   1. What the change does, and where it conflicts with the stated intent.
   2. What the codebase now contains: new structure and flow, the

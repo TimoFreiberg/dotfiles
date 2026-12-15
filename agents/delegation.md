@@ -1,113 +1,96 @@
-# Cross-family delegation proposal
+# Cross-family delegation
 
-Keep the review strategy in skills. A small local command called `delegate`
-selects models and runs external workers. The parent agent alone can invoke
-its desktop's native subagent tools.
+The [delegate skill](skills/delegate/SKILL.md) coordinates the parent agent.
+The [CLI](../bin/delegate) plans batches and runs external workers. It
+doesn't open Rex tabs or start a daemon.
 
-## One file per machine
+## Machine setup
 
-Use `$XDG_CONFIG_HOME/delegate/config.json` (default
-`~/.config/delegate/config.json`). Keep credentials in each CLI.
-Replace the example model IDs with ones enabled on this machine.
+Home Manager installs `delegate`, links each skill from both
+`agents/skills` and `.agents/skills` into
+`~/.agents/skills` and `~/.claude/skills`, and seeds
+`$XDG_CONFIG_HOME/delegate/config.json` (default
+`~/.config/delegate/config.json`) from [the example](delegate.example.json)
+if absent. Edit that local file on each machine. Use exact model IDs available
+to its logged-in CLIs. Changing the ID for `astra` updates future batches
+across groups. Existing runs keep their original selection.
+
+All three desktop hosts are assumed to have full permissions. External
+workers run unattended with Codex's `--dangerously-bypass-approvals-and-sandbox`
+or Claude Code and Antigravity's `--dangerously-skip-permissions`. Workers
+can read credentials and modify files. A reviewer's no-edit instruction
+isn't an enforced boundary. Use trusted workspaces.
+
+## Desktop, CLI and SSH
+
+Use the same host name in a desktop session and in its CLI. Both Codex and
+Antigravity discover the shared skills in `~/.agents/skills`. Claude Code
+reads `~/.claude/skills`. On SSH these paths, provider logins and model
+selection belong to the remote account. Ensure the worker CLIs are on PATH.
+A login failure prints instructions to stderr and JSON. SSH sessions skip
+desktop alerts. Neither Rex nor a display is required.
+
+Keep the controlling shell alive until the workers finish. For disconnect
+survival, start the parent CLI inside a persistent terminal on the remote
+machine. In a new parent session, use the saved external run IDs on that
+machine. Use `--portable` for CLI modes without native subagent tools.
+
+## Example from Claude Code
+
+```sh
+delegate resolve review_thorough --host claude --count 2
+```
+
+With the example configuration, this returns a roster like
 
 ```json
 {
-  "targets": {
-    "writer": { "cli": "claude", "model": "sonnet" },
-    "builder": { "cli": "agy", "model": "gemini-4-neon-high" },
-    "critic": { "cli": "codex", "model": "<work GPT model ID>" }
-  },
-  "groups": {
-    "docs": ["writer"],
-    "implementer": ["builder"],
-    "review_routine": ["critic"],
-    "review_thorough": ["critic", "writer", "builder"],
-    "review_maintainer": ["writer"],
-    "review_critical": ["critic", "writer", "builder"]
-  }
+  "group": "review_thorough",
+  "routes": [
+    {"alias":"astra","cli":"codex","model":"gpt-6.3-astra","action":"run","run_id":"<id>"},
+    {"alias":"opus","cli":"claude","model":"opus","action":"native"}
+  ]
 }
 ```
 
-## Select once per batch
-
-1. The host skill calls `delegate resolve review_thorough --count 2 --host claude`.
-   Return JSON with an ordered entry per worker. Select the first two distinct
-   families (GPT and Claude here) before considering the host. A third entry
-   is eligible for a larger batch. Never silently substitute it. Reject missing
-   targets or insufficient diversity before launching anything. Use `--all`
-   for critical review. A CLI identifies one family in this first version.
-2. Use a matching native worker if the host can honor the selected model,
-   requested effort and unattended execution. Otherwise run the pinned route
-   externally. Use `--portable` to force external execution for reviews that
-   must resume across desktop sessions. A native ID belongs to its parent.
-3. Run each external leg as a foreground child of the host's background shell
-   tool. For example, `delegate run <route-id> --cwd DIR --prompt-file PATH`.
-   Persist the resolved target in the run directory before returning a route ID.
-   Do not resolve the group again on run or resume. Use the existing jj workspace
-   rules for edits. Never let a delegated writer launch another writer.
-4. Save the native handle or external run ID alongside each role. On repair,
-   send the original reviewer the new range and findings to recheck. For CLI
-   runs use `delegate resume <run-id> --prompt-file PATH`. If context is lost,
-   report that explicitly before starting any replacement.
-
-## External workers
-
-Build argument arrays directly. Start without tool approvals as requested.
-These flags give workers broad access to the user's files and credentials.
-A review prompt does not enforce read-only access. Use an isolated environment
-when that boundary matters. Never change global approval settings.
-
-| CLI | Initial arguments | Resume |
-| --- | --- | --- |
-| Claude | `-p --output-format stream-json --verbose --dangerously-skip-permissions` | `--resume ID` |
-| Codex | `exec --json --dangerously-bypass-approvals-and-sandbox` | `exec resume` with the same options and explicit ID |
-| Antigravity | `--print --output-format stream-json --dangerously-skip-permissions` | `--resume ID` |
-
-Supply the selected model and prompt per CLI. Close stdin after supplying the
-prompt. Pin the working directory. Never use “latest” to resume. Test each CLI's
-actual event format and resume behavior against installed versions.
-
-Use a private per-run directory under `$XDG_STATE_HOME/delegate` (default
-`~/.local/state/delegate`). Keep the target, working directory, session ID,
-events, stderr and final result. Save session IDs as soon as available. Require
-both process success and a valid final response. Emit compact progress on stderr
-and return a JSON result with the run ID and artifact paths. The parent can
-read `delegate status <run-id>` while doing other work. On interruption forward
-the signal to the worker process group and verify exit. Keep interrupted runs
-distinct from completed ones. No daemon needed.
-
-## Notifications and Rex
-
-Stay quiet on routine completion. On confirmed missing or expired authentication,
-return `login_required` to the parent and issue one local notification per affected
-CLI until login succeeds, even when Rex is muted. Name the CLI and next action,
-never include prompt text, tokens or raw error output. Notify via the host if it
-supports this reliably, otherwise use the OS. Deduplicate concurrent failures.
-An explicit trust block, permission denial, quota error, and startup timeout are
-separate failures. Don't infer a login failure from silence. Bound startup and
-surface unexpected prompts instead of leaving a hung worker.
-
-Use Rex only when someone wants a persistent terminal. Prefer a single muted
-tab displaying a run's status and logs. To run workers inside Rex, create
-a dedicated session and use `rex run -s SESSION --focus=false --json --wait`.
-Have the child wait on a per-run ready file with a timeout. Read the new
-window ID, then for each connected Rex app client run
+Nothing has started. Claude launches Opus through its native tool and
+records the handle. In parallel it runs the following as a background shell
+command, substituting the returned ID. Each external command stays attached
+until the turn finishes. Use absolute paths in prompts.
 
 ```sh
-rex -C "$client" do client.tab.mute window_id="$window" muted=true
+delegate run "$id" --cwd "$workspace" --prompt-file "$brief"
 ```
 
-Release the worker only after muting succeeds. Never omit the window ID.
-If muting fails, cancel the waiting child and use a direct subprocess. Keep
-machine-readable results on disk. A Rex terminal's screen is for inspection.
-Stopping a local waiter alone doesn't prove the remote process stopped.
+The parent can now check `delegate status "$id"` or request cancellation
+with `delegate cancel "$id"`. Wait for confirmed interruption. On a
+successful turn, stdout contains a JSON object with the response, run ID,
+provider session ID and artifact directory. Follow up with
+`delegate resume "$id" --prompt-file "$followup"` from any host on this
+machine. The external CLI must still have the original session. Native
+handles stay with their parent. Add `--portable` to resolve when every
+reviewer must be reachable from another desktop.
 
-## First work-machine test
+Groups are ordered. One CLI represents one family. Default to one worker,
+use `--count N` for the first N distinct families, or `--all` for the
+entire group. Resolve rejects insufficient diversity. Hosting changes
+execution only. For example, from Codex the same roster uses a native
+Astra and external Opus. From Antigravity both are external.
 
-From Claude, resolve two portable reviewers. Interrupt one after its session ID
-arrives, then resume it from Codex. Check the original model and context, distinct
-families, no orphaned process, no permission prompts and no completion banners.
-Simulate two concurrent login failures with a fake CLI and expect one alert.
-Repeat without portable mode and check that only a matching, capable native
-worker stays in the desktop. Test receipt of mute settings on newly connected
-Rex clients before relying on them.
+## Failures and privacy
+
+Run and resume accept stdin instead of a prompt file. They return nonzero
+on failure. Startup must produce a stream record within 90 seconds. The
+default total timeout is 1800 seconds, adjustable with `--timeout SECONDS`.
+A login failure recognized from CLI diagnostics returns `login_required`
+and requests one OS notification per CLI until a successful run. Inspect
+stderr for unrecognized failures. The host may have its own notifications.
+
+Run state lives in `$XDG_STATE_HOME/delegate` (default
+`~/.local/state/delegate`). Each numbered turn retains raw JSONL events,
+stderr and any successful response. Treat those files as sensitive. They
+are kept until removed. If a supervisor disappears, check the worker before
+replacing it. A lost supervisor can't confirm that the child stopped.
+
+Run the isolated tests with
+`python3 -m unittest discover -s tests -p test_delegate.py`.

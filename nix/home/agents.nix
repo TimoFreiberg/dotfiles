@@ -14,12 +14,28 @@
   xdg.dataFile = {
     "polytoken/AGENTS.md".source = ../../config/polytoken/data-AGENTS.md;
   };
-  home.file = {
-    ".agents/skills/agy-orchestrator".source = ../../agents/agy-skills/agy-orchestrator;
-    ".agents/skills/jj".source = ../../agents/skills/jj;
-    ".agents/skills/jj-workspaces".source = ../../agents/skills/jj-workspaces;
-    ".agents/skills/jj-resolve-conflicts".source = ../../agents/skills/jj-resolve-conflicts;
+  home.file = let
+    # Link skills individually so locally installed siblings can coexist.
+    skills = root: lib.filterAttrs (name: _: builtins.pathExists (root + "/${name}/SKILL.md"))
+      (lib.mapAttrs (name: _: root + "/${name}") (builtins.readDir root));
+    shared = skills ../../.agents/skills // skills ../../agents/skills;
+    installSkills = dir: lib.mapAttrs' (name: source:
+      lib.nameValuePair "${dir}/${name}" { inherit source; }
+    ) shared;
+  in installSkills ".agents/skills" // installSkills ".claude/skills" // {
+    ".local/bin/delegate".source = pkgs.writeShellScript "delegate" ''
+      export PATH="$PATH:$HOME/.local/bin:$HOME/.nix-profile/bin"
+      exec ${pkgs.python3}/bin/python3 "${config.dotfiles.repoDir}/bin/delegate" "$@"
+    '';
   };
+  # Seed once. Model availability and group order belong to this machine.
+  home.activation.seedDelegate = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    target="${config.xdg.configHome}/delegate/config.json"
+    if [ ! -e "$target" ]; then
+      run mkdir -p "$(dirname "$target")"
+      run install -m 600 ${../../agents/delegate.example.json} "$target"
+    fi
+  '';
   # Polytoken ignores symlinks at ~/.config/polytoken/AGENTS.md, so copy it as a 0600 regular file.
   home.activation.materializePolytokenAgentsMd = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     run mkdir -p "${config.xdg.configHome}/polytoken"

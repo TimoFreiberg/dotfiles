@@ -7,7 +7,7 @@ description: "Use when executing an approved implementation plan: delegate imple
 
 You coordinate; you do not write production code, tests, or documentation
 yourself, and you do not review. Delegate implementation, run
-@skill:quality-gate, and end with a report a follow-up session can act on
+the `quality-gate` skill, and end with a report a follow-up session can act on
 without this transcript.
 
 ## Inputs
@@ -23,7 +23,7 @@ Record the base commit ID (not the jj change ID) before any implementation.
 
 ## 1. Implement
 
-Launch implementers with `model_override: "mg:implementer"`.
+Use the `delegate` skill for the `implementer` group.
 
 One fresh implementer gets the whole plan. Split into sequential phases (fresh
 implementer each, never concurrent) only when the plan defines phases or would
@@ -44,12 +44,12 @@ unauthorized scope changes, and complete and verify any genuinely independent
 work within the plan and its approved deferral bounds.
 
 Record the implementation commit as `<baseline>`. If no independent work was
-committed, skip step 2 and go straight to the report in @skill:quality-gate
+committed, skip step 2 and go straight to the report in the `quality-gate` skill
 (step 7).
 
 ## 2. Quality gate
 
-Load and run @skill:quality-gate on `<base>..<baseline>`, passing the plan
+Load and run the `quality-gate` skill on `<base>..<baseline>`, passing the plan
 path, review level, requested review artifacts, implementer verification
 results, and any blocked scope left unimplemented. Treat its report as an
 intermediate result and continue to step 3.
