@@ -1,6 +1,6 @@
 ---
 name: review-brief
-description: "Use when the operator wants a Lavish walkthrough to understand and sign off on a change they didn't write line by line (their own branch or someone else's PR); use pr-review when drafting pending GitHub PR review comments for an author."
+description: "Use when the operator wants an annotated walkthrough to understand and sign off on a change they didn't write line by line (their own branch or someone else's PR); use pr-review when drafting pending GitHub PR review comments for an author."
 ---
 
 Prepare the operator to sign off on a change. They don't read every line;
@@ -37,18 +37,13 @@ imply that passing tests or reading the diff proves safety.
      question not tied to a hunk).
 
 Before presenting, note in the brief where a finding contradicts it or raises
-a sign-off question. Present it as HTML using @skill:lavish : the brief first,
-then the findings by severity. Keep source references, quoted code, and draft
-review comments in the page. Write the artifact under
-`$HOME/.local/share/polytoken/artifacts/<review-id>/`, outside any checkout,
-so it neither changes the reviewed revision nor disappears with a temporary
-workspace. Use feedback to clarify, correct, or drill into the report—never to
-change reviewed code or post comments. Treat brief annotations like "why?",
-"expand", "show callers", or "justify lifetime" as requests to inspect the
-checkout and update the artifact in place with concrete code evidence: answer
-directly (resuming the brief's writer with `resume_from` if available) without
-re-running the prose review loop unless the addition is substantial. Offer
-`review-quiz` for any part the operator wants to understand themselves.
-In-session, give the artifact path and review URL rather than repeating the
-report. If Lavish cannot open, say why and present the report in-session
-instead.
+a sign-off question. Present the brief first, then findings by severity, with
+source references, quoted code and draft review comments. Use the host’s
+native annotation surface if available. Otherwise present the report in chat.
+Keep any generated files outside the checkout so they survive workspace cleanup.
+
+Use annotations to clarify the report, never to change reviewed code or post
+comments. For requests like “why?” or “show callers”, inspect the checkout
+and update the report in place with evidence. Resume the writer if available.
+Repeat prose review only for substantial additions. Offer `review-quiz` for
+any part the operator wants to understand themselves.

@@ -3,36 +3,53 @@ name: prose
 description: "Use when writing, editing, or making nontrivial human-facing prose read naturally (PR descriptions, review comments, ticket descriptions, briefs, docs, comments, or commit messages)."
 ---
 
-Give a writer subagent (`model_override: "mg:docs"`) the text to polish, or
-what to draft from (the diff, ticket, notes), the resolved absolute path to
-[references/voice.md](references/voice.md), and who will read it, where, and
-what they already know ("the PR author, who wrote this code", "a colleague who
-knows the product but not this change"). Leave length and style to the writer.
-Don't add your own guesses about what the reader lacks. Tell it to load
-`polytoken:reducing-tensorprose`, follow `voice.md` (where they differ,
-`voice.md` wins), and verify every claim against the code or supplied context.
+## Writing and review
 
-For a range (default: the current change), the writer polishes its changed
-comments, docs, and commit messages. Their reader knows the product but not
-this work.
+Give a writer in the docs model group the draft or source material, the
+reader and purpose, and the absolute paths to this file and
+[references/voice.md](references/voice.md). Tell the writer what readers
+already know. Leave length and style to the writer. Writers and editors
+use the “Reducing tensorprose” section below and apply the relevant section
+of `voice.md`, which takes precedence. Verify claims against the evidence.
 
-Then dispatch `tensorprose-editor` with the resulting text, the resolved
-absolute path to `voice.md` as governing style rules (noting that `voice.md`
-wins where it differs from `polytoken:reducing-tensorprose`, and to apply the
-section for the kind of text being reviewed), the reader and purpose, and the
-evidence needed to verify claims. `tensorprose-editor` only has `file_read`:
-for a range, write `jj diff --git -r <range>` and the range's commit
-descriptions (`jj log -r <range> -T description`) to a scratch file and pass
-its path; inline any other draft or context it cannot read as a file. Ask it to
-flag any claim the evidence doesn't support, any term the codebase doesn't use,
-and (for PR descriptions) any paragraph that can be cut in half without losing
-a surface change, critical caveat, or non-obvious why. Send its findings back
-to the writer with `resume_from` (preserving claims, conditions, uncertainty,
-and code accuracy when applying edits). Stop when the reviewer has nothing
-material (with no missing inputs in `limitations`), or after two rounds
-(resuming the reviewer with `resume_from` for round 2).
+For a range (default to the current change), polish changed comments, docs,
+and commit messages for someone who knows the product but not this change.
 
-When you are the writer, or editing a small piece directly without subagents
-(or running a writer-only pass), load `polytoken:reducing-tensorprose` and
-follow [references/voice.md](references/voice.md) without dispatching an
-editor.
+Ask a separate read-only editor to review the draft. Pass both paths, the
+reader and purpose, and evidence for the claims. For a range, save
+`jj diff --git -r <range>` and `jj log -r <range> -T description` in a scratch
+file and pass its path. Include any material the editor cannot read directly.
+Flag unsupported claims and unfamiliar terminology. For PR descriptions,
+identify paragraphs that could be halved without losing a surface change,
+critical caveat, or non-obvious reason.
+
+Send findings back to the same writer. Preserve conditions, uncertainty and
+code accuracy. Reuse the editor for a second round if needed. Stop after two
+rounds or when the editor has all inputs and no material findings. Report
+any remaining gaps.
+
+If you are the delegated writer or editor, are editing a small piece directly,
+or lack delegation tools, apply the guidance yourself without delegating again.
+
+# Reducing tensorprose
+
+Write for what the reader needs to understand, not for the shape of a familiar sentence. Apply the same standard to a first draft and to an edit. Respect the audience, genre, author's voice, and applicable house style.
+
+## Give each paragraph a job
+
+Know what the piece needs to accomplish. Order ideas so readers have the context they need when they need it. Give each paragraph a purpose: explain an idea, compare options, support a claim, or establish a qualification. Keep the points that serve that purpose together. Move a point if it starts a different job; don't split a paragraph just because it contains more than one supporting point.
+
+Check what each paragraph adds. Cut openings that merely announce the next section and closings that only restate it. Use a transition to name a real relationship the reader might miss, not to imply a connection the evidence does not support. A delayed reveal or repeated point can earn its place when it serves the piece.
+
+## Make the important relationship easy to see
+
+- **Put the operative claim or action in the main clause.** Keep an essential condition close, but don't make the reader work through incidental framing before finding the point. Name the actor and clarify what pronouns refer to. If the source does not establish who acted, don't invent an actor.
+- **Keep names stable and actions concrete.** Use the same term for the same thing; use separate terms for distinct things. Write “analyze the log” rather than “perform an analysis of the log.” Keep technical terms when a simpler substitute would change the meaning. Say what causes, enables, or measures what instead of treating the two as interchangeable.
+- **Expose conditions and sequences.** Attach each condition to the action it controls. If a sentence hides multiple steps or alternatives, separate them or use a list. Keep ideas in one sentence when their relationship is clear and the connection matters.
+- **Protect meaningful emphasis and modality.** Preserve distinctions such as must versus may, possible versus likely, and a general rule versus its exception. Remove empty qualifiers, not uncertainty or limits that change the claim. If a shorter version would lose a distinction, keep or restore that distinction.
+
+Read a contrast for what it adds. “The service retries twice; it is not indifferent to failure” can end after “twice”: the rest supplies a verdict, not useful information. “The service retries twice, but delivery is not guaranteed” retains a necessary qualification if the reader might otherwise rely on delivery. Apply the same judgment to long sentences, parallel lists, emphatic openings, and punctuation. A construction is not a defect just because it resembles a common pattern.
+
+## Check the result
+
+Rewrite a tangled passage from its intended meaning, then reread its neighbors. Check that the result preserves facts, responsibility, sequence, conditions, attribution, and the author's degree of certainty. Keep accurate quotations, code, and technical distinctions intact. Flag an uncertainty the source cannot resolve rather than smoothing it over. Stop when the prose serves its purpose and the remaining changes would be matters of taste.
