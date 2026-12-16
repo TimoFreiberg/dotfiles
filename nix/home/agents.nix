@@ -29,7 +29,16 @@
       lib.nameValuePair "${dir}/${name}" { inherit source; }
     ) shared;
   in installSkills ".agents/skills" // installSkills ".claude/skills" // {
-    ".gemini/config/hooks.json".source = ../../config/antigravity/hooks.json;
+    ".gemini/config/hooks.json".text = builtins.toJSON {
+      load-local-agent-context = {
+        SessionStart = [
+          {
+            type = "command";
+            command = "${pkgs.python3}/bin/python3 \"${config.dotfiles.repoDir}/agents/hooks/load-local-agent-context.py\"";
+          }
+        ];
+      };
+    };
     ".local/bin/delegate".source = pkgs.writeShellScript "delegate" ''
       export PATH="$PATH:$HOME/.nix-profile/bin:$HOME/.local/bin:${lib.makeBinPath [ pkgs.antigravity-cli pkgs.claude-code pkgs.codex ]}"
       exec ${pkgs.python3}/bin/python3 "${config.dotfiles.repoDir}/bin/delegate" "$@"
