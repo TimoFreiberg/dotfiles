@@ -1,4 +1,4 @@
-{ config, lib, ... }:
+{ config, lib, pkgs, ... }:
 let
   cfg = config.dotfiles;
   hasSecrets = cfg.secretFiles != {};
@@ -24,6 +24,12 @@ let
       "__load_secret_file ${var} ${lib.escapeShellArg (resolveSecretPath rawPath)}"
     ) cfg.secretFiles
   ) + "\nunset -f __load_secret_file\n";
+  sessionPathDirs = map (lib.replaceStrings [ "$HOME" ] [ config.home.homeDirectory ]) config.home.sessionPath;
+  zshPrependSessionPath = ''
+    # macOS path_helper pushes system paths ahead of inherited PATH entries in login shells, so move sessionPath back to the front.
+    typeset -U path PATH
+    path=(${lib.escapeShellArgs sessionPathDirs} $path)
+  '';
 in
 {
   xdg.configFile = {
@@ -72,7 +78,7 @@ in
     '';
     shellInit = ''
       # macOS path_helper pushes system paths ahead of inherited PATH entries in login shells, so move sessionPath back to the front.
-      fish_add_path --global --move --path ${lib.escapeShellArgs (map (lib.replaceStrings [ "$HOME" ] [ config.home.homeDirectory ]) config.home.sessionPath)}
+      fish_add_path --global --move --path ${lib.escapeShellArgs sessionPathDirs}
       set -l local_functions_dir $XDG_CONFIG_HOME/fish/functions/local
       if test -d "$local_functions_dir"
         set --prepend fish_function_path "$local_functions_dir"
@@ -135,15 +141,27 @@ in
   programs.direnv = { enable = true; nix-direnv.enable = true; };
   programs.bat = { enable = true; config = { pager = "less -FR"; style = "plain"; }; };
 
-  home.file.".profile".text = ''
-    [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
-    [ -f "${config.home.profileDirectory}/etc/profile.d/hm-session-vars.sh" ] && . "${config.home.profileDirectory}/etc/profile.d/hm-session-vars.sh"
-  '';
-  # Source optional machine/work env hook for non-interactive zsh callers.
-  home.file.".zshenv".text = ''
-    [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
-    typeset -U path PATH
-    [ -f "${config.home.profileDirectory}/etc/profile.d/hm-session-vars.sh" ] && . "${config.home.profileDirectory}/etc/profile.d/hm-session-vars.sh"
-    [ -r "$HOME/.config/shell/local-env.sh" ] && . "$HOME/.config/shell/local-env.sh"
-  '';
+  home.file = {
+    ".profile".text = ''
+      [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+      [ -f "${config.home.profileDirectory}/etc/profile.d/hm-session-vars.sh" ] && . "${config.home.profileDirectory}/etc/profile.d/hm-session-vars.sh"
+    '';
+    # Source optional machine/work env hook for non-interactive zsh callers.
+    ".zshenv".text = ''
+      [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+      [ -f "${config.home.profileDirectory}/etc/profile.d/hm-session-vars.sh" ] && . "${config.home.profileDirectory}/etc/profile.d/hm-session-vars.sh"
+      [ -r "$HOME/.config/shell/local-env.sh" ] && . "$HOME/.config/shell/local-env.sh"
+      ${zshPrependSessionPath}
+      if [ "''${ANTIGRAVITY_AGENT-}" = "1" ]; then
+        export EDITOR=false
+        export VISUAL=false
+        export JJ_EDITOR=false
+        export GIT_EDITOR=false
+        export PAGER=cat
+        export GIT_PAGER=cat
+      fi
+    '';
+  } // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+    ".zprofile".text = zshPrependSessionPath;
+  };
 }
