@@ -19,7 +19,7 @@ def repo_root(start: Path) -> Path | None:
     return None
 
 
-def load_context(root: Path) -> tuple[str, str] | None:
+def load_context(root: Path, include_root: bool = False) -> tuple[str, str] | None:
     """Load the canonical local file, falling back to the Claude-compatible name."""
     for name in LOCAL_FILES:
         path = root / name
@@ -30,15 +30,50 @@ def load_context(root: Path) -> tuple[str, str] | None:
         except OSError:
             continue
         if content:
+            location = f"`{path}`" if include_root else f"`{name}` in the current repository checkout"
             context = (
                 "## Local (uncommitted) project instructions\n\n"
-                f"Loaded from `{name}` in the current repository checkout. These are "
+                f"Loaded from {location}. These are "
                 "this developer's private setup instructions; follow them with the "
                 "same weight as committed project instructions.\n\n"
                 f"{content}"
             )
             return context, name
     return None
+
+
+def is_antigravity_payload(payload: dict[str, object] | None) -> bool:
+    if not payload:
+        return False
+    return any(
+        key in payload
+        for key in ("hookEventName", "conversationId", "workspacePaths", "artifactDirectoryPath")
+    )
+
+
+def candidate_roots(payload: dict[str, object]) -> list[Path]:
+    candidates: list[Path] = []
+    cwd_value = payload.get("cwd")
+    if isinstance(cwd_value, str) and cwd_value:
+        candidates.append(Path(cwd_value))
+
+    workspace_paths = payload.get("workspacePaths")
+    if isinstance(workspace_paths, list):
+        for entry in workspace_paths:
+            if isinstance(entry, str) and entry:
+                candidates.append(Path(entry))
+
+    if not candidates:
+        candidates.append(Path(os.environ.get("POLYTOKEN_PROJECT_DIR", os.getcwd())))
+
+    roots: list[Path] = []
+    seen: set[Path] = set()
+    for candidate in candidates:
+        root = repo_root(candidate)
+        if root is not None and root not in seen:
+            seen.add(root)
+            roots.append(root)
+    return roots
 
 
 def hook_input() -> dict[str, object]:
@@ -49,10 +84,10 @@ def hook_input() -> dict[str, object]:
         return {}
 
 
-def emit(context: str | None) -> None:
+def emit(context: str | None, payload: dict[str, object] | None = None) -> None:
     hook_event = os.environ.get("POLYTOKEN_HOOK_EVENT")
     if hook_event:
-        result: dict[str, str] = {"outcome": "allow"}
+        result: dict[str, object] = {"outcome": "allow"}
         context_field = {
             "session_start": "additional_context",
             "post_clear": "additional_context",
@@ -60,6 +95,19 @@ def emit(context: str | None) -> None:
         }.get(hook_event)
         if context and context_field:
             result[context_field] = context
+    elif is_antigravity_payload(payload):
+        if context:
+            result = {
+                "injectSteps": [
+                    {
+                        "systemMessage": {
+                            "systemMessage": context,
+                        }
+                    }
+                ]
+            }
+        else:
+            result = {}
     elif context:
         result = {
             "hookSpecificOutput": {
@@ -74,13 +122,14 @@ def emit(context: str | None) -> None:
 
 def main() -> int:
     payload = hook_input()
-    cwd_value = payload.get("cwd")
-    cwd = Path(cwd_value) if isinstance(cwd_value, str) else Path(
-        os.environ.get("POLYTOKEN_PROJECT_DIR", os.getcwd())
-    )
-    root = repo_root(cwd)
-    loaded = load_context(root) if root else None
-    emit(loaded[0] if loaded else None)
+    roots = candidate_roots(payload)
+    include_root = len(roots) > 1
+    sections: list[str] = []
+    for root in roots:
+        loaded = load_context(root, include_root=include_root)
+        if loaded:
+            sections.append(loaded[0])
+    emit("\n\n".join(sections) if sections else None, payload)
     return 0
 
 

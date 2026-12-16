@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from io import StringIO
@@ -63,6 +64,73 @@ class LocalAgentContextHookTests(unittest.TestCase):
                 }
             },
         )
+
+    def test_antigravity_session_start_emits_inject_steps(self) -> None:
+        context = "Private repository instructions"
+        payload = {
+            "conversationId": "conv-123",
+            "hookEventName": "SessionStart",
+            "workspacePaths": ["/tmp/repo"],
+            "cwd": "/tmp/repo",
+        }
+        output = StringIO()
+        with patch.dict(os.environ, {}, clear=True):
+            with redirect_stdout(output):
+                MODULE.emit(context, payload)
+        self.assertEqual(
+            json.loads(output.getvalue()),
+            {
+                "injectSteps": [
+                    {
+                        "systemMessage": {
+                            "systemMessage": context,
+                        }
+                    }
+                ]
+            },
+        )
+
+    def test_antigravity_without_context_emits_empty_object(self) -> None:
+        payload = {
+            "conversationId": "conv-123",
+            "hookEventName": "SessionStart",
+            "workspacePaths": ["/tmp/repo"],
+        }
+        output = StringIO()
+        with patch.dict(os.environ, {}, clear=True):
+            with redirect_stdout(output):
+                MODULE.emit(None, payload)
+        self.assertEqual(json.loads(output.getvalue()), {})
+
+    def test_antigravity_main_loads_from_workspace_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo_a = root / "repo-a"
+            repo_b = root / "repo-b"
+            (repo_a / ".git").mkdir(parents=True)
+            (repo_b / ".git").mkdir(parents=True)
+            (repo_a / "AGENTS.local.md").write_text("Repo A local notes\n")
+            (repo_b / "AGENTS.local.md").write_text("Repo B local notes\n")
+
+            payload = {
+                "conversationId": "conv-123",
+                "hookEventName": "SessionStart",
+                "workspacePaths": [str(repo_a), str(repo_b)],
+            }
+            output = StringIO()
+            with patch.dict(os.environ, {}, clear=True):
+                with patch.object(sys, "stdin", StringIO(json.dumps(payload))):
+                    with redirect_stdout(output):
+                        rc = MODULE.main()
+            self.assertEqual(rc, 0)
+            result = json.loads(output.getvalue())
+            steps = result["injectSteps"]
+            self.assertEqual(len(steps), 1)
+            msg = steps[0]["systemMessage"]["systemMessage"]
+            self.assertIn("Repo A local notes", msg)
+            self.assertIn("Repo B local notes", msg)
+            self.assertIn(str((repo_a / "AGENTS.local.md").resolve()), msg)
+            self.assertIn(str((repo_b / "AGENTS.local.md").resolve()), msg)
 
 
 if __name__ == "__main__":
