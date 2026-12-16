@@ -88,7 +88,7 @@ in
     pname = "lavish-axi";
     version = (builtins.fromJSON (builtins.readFile ./lavish-axi/package.json)).version;
     src = ./lavish-axi;
-    npmDepsHash = "sha256-Avn2nXfCvNOxttokkHN8JRpzXJ4TLIX9xFmnmDBdhYw=";
+    npmDepsHash = "sha256-qlp5BwP+X96vxjr8A1qdkvYBlPXXbMpiv9S2pWSGicY=";
     npmFlags = [ "--ignore-scripts" ];
     dontNpmBuild = true;
     nativeBuildInputs = [ pkgs.makeWrapper ];
