@@ -1,9 +1,9 @@
 {
   "name": "lavish-axi-wrapper",
-  "version": "0.1.98",
+  "version": "0.1.100",
   "private": true,
   "dependencies": {
-    "lavish-axi": "0.1.98"
+    "lavish-axi": "0.1.100"
   },
   "overrides": {
     "cross-spawn": "^7.1.1"
