@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Vet a Nix closure diff (and optional Homebrew outdated list) using an LLM.
 
-Runs `polytoken exec` with the restricted `fleet-vet` facet (web_search and
-web_fetch only; no shell or filesystem tools) in a scratch working directory.
+Runs `agy -p` (Antigravity CLI) in read-only plan mode inside an isolated
+scratch directory with structured JSON output matching `vet-schema.json`.
 
 Set FLEET_VET_SMOKE_TEST=1 to instruct the model to report a synthetic test
 finding (verdict=FLAG) to smoke-test the full vetting -> Rex alert pipeline.
@@ -24,7 +24,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-DEFAULT_MAX_TOOL_TURNS = 100
+DEFAULT_MODEL = "gemini-4-hydrogen-medium"
+DEFAULT_TIMEOUT_SECS = 600
 
 SYSTEM_PROMPT = """You are a security-conscious Nix/macOS release vetting assistant.
 You are given a package closure diff (old -> new versions) from a Nix + Homebrew fleet update.
@@ -34,9 +35,9 @@ Your job is to check for:
 
 Be pragmatic: routine minor/patch updates with no known incidents should PASS.
 Only FLAG when there is a real supply-chain warning, critical CVE in the *new* version, or a widely reported breaking regression.
-Batch independent web searches in parallel when possible. You are limited to {max_tool_turns} tool turns total (including the final structured output call); as you approach that limit, stop searching and finalize your verdict.
+Batch independent web searches in parallel when possible and keep research concise.
 
-Respond ONLY with a JSON object matching this exact schema (no markdown fences):
+Respond ONLY with a JSON object matching the required schema:
 {
   "verdict": "PASS" or "FLAG",
   "summary": "One concise line (<= 100 chars) summarizing the verdict",
@@ -45,49 +46,17 @@ Respond ONLY with a JSON object matching this exact schema (no markdown fences):
 """
 
 
-def call_polytoken(
-    model: str,
-    script_dir: Path,
-    user_prompt: str,
-    max_tool_turns: int = DEFAULT_MAX_TOOL_TURNS,
-) -> str:
-    pt_bin = shutil.which("polytoken") or str(Path.home() / ".nix-profile/bin/polytoken")
-    if not Path(pt_bin).exists():
-        raise RuntimeError(f"polytoken binary not found at {pt_bin}")
-
-    facets_dir = script_dir / "facets"
-    schema_path = script_dir / "vet-schema.json"
-    system_prompt = SYSTEM_PROMPT.replace("{max_tool_turns}", str(max_tool_turns))
-    full_prompt = f"{system_prompt}\n\n{user_prompt}"
-
-    with tempfile.TemporaryDirectory(prefix="fleet-vet-") as scratch_dir:
-        cmd = [
-            pt_bin,
-            "exec",
-            "--facets-dir",
-            str(facets_dir),
-            "--facet",
-            "fleet-vet",
-            "--model",
-            model,
-            "--max-tool-turns",
-            str(max_tool_turns),
-            "--output-schema",
-            str(schema_path),
-            full_prompt,
-        ]
-        proc = subprocess.run(
-            cmd,
-            cwd=scratch_dir,
-            capture_output=True,
-            text=True,
-            timeout=600,
-            check=False,
-        )
-    if proc.returncode != 0:
-        err_tail = (proc.stderr or proc.stdout).strip().splitlines()[-5:]
-        raise RuntimeError(f"polytoken exec exited {proc.returncode}: {' | '.join(err_tail)}")
-    return proc.stdout.strip()
+def find_agy_bin() -> str:
+    local_bin = Path.home() / ".local/bin/agy"
+    if local_bin.exists() and os.access(local_bin, os.X_OK):
+        return str(local_bin)
+    found = shutil.which("agy")
+    if found:
+        return found
+    nix_bin = Path.home() / ".nix-profile/bin/agy"
+    if nix_bin.exists() and os.access(nix_bin, os.X_OK):
+        return str(nix_bin)
+    raise RuntimeError(f"agy binary not found (checked {local_bin}, PATH, and {nix_bin})")
 
 
 def extract_json(raw: str) -> dict:
@@ -106,6 +75,57 @@ def extract_json(raw: str) -> dict:
     return json.loads(text)
 
 
+def call_agy(
+    model: str,
+    script_dir: Path,
+    user_prompt: str,
+    timeout_secs: int = DEFAULT_TIMEOUT_SECS,
+) -> dict:
+    agy_bin = find_agy_bin()
+    schema_text = (script_dir / "vet-schema.json").read_text(encoding="utf-8")
+    full_prompt = f"{SYSTEM_PROMPT}\n\n{user_prompt}"
+
+    with tempfile.TemporaryDirectory(prefix="fleet-vet-") as scratch_dir:
+        cmd = [
+            agy_bin,
+            "-p",
+            full_prompt,
+            "--model",
+            model,
+            "--mode",
+            "plan",
+            "--output-format",
+            "json",
+            "--json-schema",
+            schema_text,
+            "--disable-slash-commands",
+            "--dangerously-skip-permissions",
+            "--print-timeout",
+            f"{timeout_secs}s",
+        ]
+        proc = subprocess.run(
+            cmd,
+            cwd=scratch_dir,
+            capture_output=True,
+            text=True,
+            timeout=timeout_secs + 30,
+            check=False,
+        )
+    if proc.returncode != 0:
+        err_tail = (proc.stderr or proc.stdout).strip().splitlines()[-5:]
+        raise RuntimeError(f"agy exited {proc.returncode}: {' | '.join(err_tail)}")
+
+    envelope = json.loads(proc.stdout.strip())
+    if envelope.get("status") != "SUCCESS":
+        err_msg = envelope.get("error") or envelope.get("response") or envelope.get("status")
+        raise RuntimeError(f"agy returned non-success status: {err_msg}")
+
+    structured = envelope.get("structured_output")
+    if isinstance(structured, dict):
+        return structured
+    return extract_json(str(envelope.get("response", "")))
+
+
 def main() -> int:
     script_dir = Path(__file__).resolve().parent
     parser = argparse.ArgumentParser(description="Vet a fleet update closure diff with an LLM.")
@@ -117,8 +137,14 @@ def main() -> int:
 
     fleet = json.loads(Path(args.fleet).read_text(encoding="utf-8"))
     vet_cfg = fleet.get("vetting", {})
-    model = os.environ.get("VET_MODEL") or args.model or vet_cfg.get("polytokenModel", "hydrogen(medium)")
-    max_tool_turns = int(vet_cfg.get("maxToolTurns", DEFAULT_MAX_TOOL_TURNS))
+    model = (
+        os.environ.get("VET_MODEL")
+        or args.model
+        or vet_cfg.get("model")
+        or vet_cfg.get("agyModel")
+        or DEFAULT_MODEL
+    )
+    timeout_secs = int(vet_cfg.get("timeoutSeconds", DEFAULT_TIMEOUT_SECS))
 
     if args.diff_file:
         diff_text = Path(args.diff_file).read_text(encoding="utf-8").strip()
@@ -132,7 +158,7 @@ def main() -> int:
     smoke_test = os.environ.get("FLEET_VET_SMOKE_TEST", "").strip() in ("1", "true", "yes")
 
     if not diff_text and not brew_text and not smoke_test:
-        result = {"verdict": "PASS", "provider": "polytoken", "model": model, "summary": "No package changes to vet", "findings": []}
+        result = {"verdict": "PASS", "provider": "agy", "model": model, "summary": "No package changes to vet", "findings": []}
         print(json.dumps(result, indent=2))
         return 0
 
@@ -148,14 +174,13 @@ def main() -> int:
         )
 
     try:
-        raw = call_polytoken(model, script_dir, user_prompt, max_tool_turns=max_tool_turns)
-        parsed = extract_json(raw)
+        parsed = call_agy(model, script_dir, user_prompt, timeout_secs=timeout_secs)
     except (RuntimeError, KeyError, json.JSONDecodeError, subprocess.TimeoutExpired) as exc:
         err = {
             "verdict": "ERROR",
-            "provider": "polytoken",
+            "provider": "agy",
             "model": model,
-            "summary": f"Vetting failed (polytoken/{model}): {exc}",
+            "summary": f"Vetting failed (agy/{model}): {exc}",
             "findings": [],
         }
         print(json.dumps(err, indent=2))
@@ -164,7 +189,7 @@ def main() -> int:
     verdict = str(parsed.get("verdict", "FLAG")).upper()
     result = {
         "verdict": verdict,
-        "provider": "polytoken",
+        "provider": "agy",
         "model": model,
         "summary": str(parsed.get("summary", "No summary provided")),
         "findings": parsed.get("findings", []),

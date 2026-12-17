@@ -30,11 +30,10 @@ dotfiles/
 │   └── update-all       # Symlink -> ../nix/fleet/fleet-update
 └── nix/fleet/
     ├── fleet-update     # Fleet updater driven by <fleet-dir>/fleet.json
-    ├── fleet-vet        # LLM closure vetter (polytoken exec)
+    ├── fleet-vet        # LLM closure vetter (agy -p)
     ├── fleet-rex-alert  # Rex OSC 7501 alert spawner
     ├── fleet-rex-review # Interactive review prompt in Rex
-    ├── vet-schema.json
-    └── facets/fleet-vet.md
+    └── vet-schema.json
 ```
 
 ## Wiring `dotfiles` in a fleet flake
@@ -69,11 +68,9 @@ Setting `dotfiles.fleetDir` writes `~/.config/nix/fleet-dir`, which tells `updat
   "polytokenSymlinks": ["config.yaml", "permissions.local.yaml"],
   "vetting": {
     "enabled": true,
-    "provider": "polytoken",
-    "polytokenModel": "hydrogen(medium)",
-    "rexSession": "fleet-update",
-    "envFiles": { "EXAMPLE_KEY": "~/.local/state/example/api-key" },
-    "envDefaults": { "OPTIONAL_KEY": "unused" }
+    "provider": "agy",
+    "model": "gemini-4-hydrogen-medium",
+    "rexSession": "fleet-update"
   },
   "hosts": {
     "work-mac": { "kind": "darwin-hm", "local": true, "hmConfig": "work-mac" },
