@@ -50,15 +50,34 @@ if data == "again":
     assert ("resume" if cli == "codex" else "--resume") in args
 if cli == "codex":
     emit(type="thread.started", thread_id="original")
+    if data == "progress":
+        emit(type="item.started", item={"type":"command_execution","command":"ls -la"})
+        time.sleep(.35)
+        emit(type="item.completed", item={"type":"command_execution","command":"ls -la","exit_code":0})
+        emit(type="item.completed", item={"type":"reasoning","text":"checking"})
     if data == "hang": time.sleep(20)
     emit(type="item.completed", item={"type":"agent_message","text":data})
     if data not in ("partial", "not logged in"): emit(type="turn.completed")
 elif cli == "claude":
     assert "--verbose" in args and "-p" in args
+    if data == "progress":
+        emit(type="system", subtype="init", session_id="original")
+        emit(type="assistant", session_id="original", message={"content":[
+            {"type":"tool_use","name":"Bash","input":{"command":"git status"}}]})
+        time.sleep(.35)
+        emit(type="user", session_id="original", message={"content":[{"type":"tool_result"}]})
+        emit(type="assistant", session_id="original", message={"content":[{"type":"text","text":"all clean"}]})
     emit(type="result", session_id="original", subtype="success",
          is_error=(data=="partial"), result=data)
 else:
     emit(event="init", conversation_id="original")
+    if data == "progress":
+        emit(event="step_update", step_update={"step_type":"tool","state":"ACTIVE",
+             "tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"/tmp/a.py"}}})
+        time.sleep(.35)
+        emit(event="step_update", step_update={"step_type":"tool","state":"DONE","tool_name":"read_file"})
+        emit(event="step_update", step_update={"step_type":"agent_response","state":"ACTIVE","text_delta":"hello "})
+        emit(event="step_update", step_update={"step_type":"agent_response","state":"DONE","text_delta":"world"})
     emit(event="result", result={"conversation_id":"original", "response":data,
          "status":"ERROR" if data=="partial" else "SUCCESS"})
 if data == "badexit": sys.exit(1)
@@ -230,3 +249,72 @@ class DelegateTest(unittest.TestCase):
         uid = self.routes("agy")[0]["run_id"]
         r = self.cli("run", uid, "--timeout", "1", prompt="hang", rc=1)
         self.assertEqual(r["status"], "timeout")
+
+    def test_heartbeat_and_transcript_views(self):
+        env = dict(self.env, DELEGATE_HEARTBEAT_SECONDS="0.2")
+        expected = {
+            "codex": ("command_execution", "ls -la", "progress"),
+            "claude": ("Bash", "git status", "all clean"),
+            "agy": ("read_file", "/tmp/a.py", "hello world"),
+        }
+        for route in self.routes("agy", "--all", "--portable"):
+            uid, cli = route["run_id"], route["cli"]
+            tool_name, brief, text = expected[cli]
+            p = sp.run([SCRIPT, "run", uid], cwd=self.root, env=env,
+                       input="progress", capture_output=True, text=True, timeout=8)
+            self.assertEqual(p.returncode, 0, (p.stdout, p.stderr))
+            self.assertEqual(json.loads(p.stdout)["status"], "completed")
+            self.assertIn(f"running: {tool_name} ({brief})", p.stderr)
+
+            st = self.cli("status", uid)
+            self.assertEqual(st["tool_calls"], 1)
+            self.assertEqual(st["last_tool"], {"name": tool_name, "brief": brief})
+            self.assertEqual(st["activity"], "done")
+            self.assertNotIn("active_tool", st)
+
+            tr = sp.run([SCRIPT, "status", uid, "--transcript"], cwd=self.root,
+                        env=env, capture_output=True, text=True, timeout=5)
+            self.assertEqual(tr.returncode, 0)
+            self.assertIn(f"[tool] {tool_name}: {brief}", tr.stdout)
+            self.assertIn(f"[assistant] {text}", tr.stdout)
+
+            tailed = sp.run([SCRIPT, "status", uid, "--transcript", "--tail", "1"], cwd=self.root,
+                            env=env, capture_output=True, text=True, timeout=5)
+            self.assertEqual(tailed.returncode, 0)
+            self.assertIn("showing last 1 of 2", tailed.stdout)
+            self.assertIn(f"[assistant] {text}", tailed.stdout)
+            self.assertNotIn(f"[tool] {tool_name}", tailed.stdout)
+
+    def test_status_edge_cases(self):
+        # Result-only stream still yields assistant text in --transcript
+        uid = self.routes("codex", "--count", "2", "--portable")[1]["run_id"]
+        self.cli("run", uid, prompt="result-only")
+        tr = sp.run([SCRIPT, "status", uid, "--transcript"], cwd=self.root,
+                    env=self.env, capture_output=True, text=True, timeout=5)
+        self.assertEqual(tr.returncode, 0)
+        self.assertIn("[assistant] result-only", tr.stdout)
+
+        # Partial UTF-8, parallel tools, and non-running active_tool suppression
+        events = Path(self.cli("status", uid)["artifacts"])/"events.jsonl"
+        events.write_bytes(
+            json.dumps({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": "t1", "name": "Read", "input": {"path": "a"}},
+                {"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "pwd"}},
+            ]}}).encode() + b"\n"
+            + json.dumps({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "t1"},
+            ]}}).encode() + b"\n"
+            + b'{"broken":"\xe2\x80'
+        )
+        st = self.cli("status", uid)
+        self.assertEqual(st["tool_calls"], 2)
+        self.assertNotIn("active_tool", st)  # status is completed, not running
+
+        # Invalid --tail and invalid DELEGATE_HEARTBEAT_SECONDS
+        self.cli("status", uid, "--tail", "5", rc=2)
+        self.cli("status", uid, "--transcript", "--tail", "-1", rc=2)
+        for bad in ("not-a-number", "1e-300", "nan"):
+            p = sp.run([SCRIPT, "status", uid], cwd=self.root,
+                       env=dict(self.env, DELEGATE_HEARTBEAT_SECONDS=bad),
+                       capture_output=True, text=True, timeout=5)
+            self.assertEqual(p.returncode, 0, p.stderr)

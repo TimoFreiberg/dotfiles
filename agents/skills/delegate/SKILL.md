@@ -30,7 +30,8 @@ start independent commands in the same shell with separate output files,
 then wait for each PID and check every exit code. Keep the shell alive.
 If native delegation is unavailable, use `--portable` from the start.
 
-Check `delegate status RUN_ID` for progress, or `delegate cancel RUN_ID` to
+Check `delegate status RUN_ID` for progress (`--transcript`, with optional
+`--tail N`, for a minified transcript), or `delegate cancel RUN_ID` to
 request interruption. Wait for the shell result. Require exit zero and
 `completed`. Read `response` or the response file in `artifacts`. Surface
 login instructions and failures in the parent session, including over SSH. Don't silently substitute another reviewer.

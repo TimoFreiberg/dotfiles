@@ -16,6 +16,22 @@ CONFIG = Path(os.getenv("XDG_CONFIG_HOME") or Path.home()/".config")/"delegate/c
 ROOT = Path(os.getenv("XDG_STATE_HOME") or Path.home()/".local/state")/"delegate"
 CLIS = ("agy", "claude", "codex")
 LOGIN = {"agy": "agy login", "claude": "claude auth login", "codex": "codex login"}
+DEFAULT_HEARTBEAT = 30.0
+BRIEF_KEYS = ("command", "CommandLine", "cmd", "file_path", "path", "Path",
+              "TargetFile", "pattern", "Query", "query", "prompt", "url", "Url")
+
+
+def heartbeat_interval():
+    raw = os.getenv("DELEGATE_HEARTBEAT_SECONDS")
+    if raw is None or not raw.strip():
+        return DEFAULT_HEARTBEAT
+    try:
+        val = float(raw)
+    except ValueError:
+        return DEFAULT_HEARTBEAT
+    if not (val >= 0 and val < float("inf")):
+        return DEFAULT_HEARTBEAT
+    return 0.0 if val == 0 else max(val, 0.05)
 
 
 def save(folder, state):
@@ -107,6 +123,250 @@ def event(cli, e, result):
     return sid
 
 
+def _clip(text, limit=120):
+    one = " ".join(str(text).split())
+    return one if len(one) <= limit else one[:limit - 3].rstrip() + "..."
+
+
+def _brief(args, limit=160):
+    if isinstance(args, str):
+        return _clip(args, limit)
+    if isinstance(args, dict):
+        for key in BRIEF_KEYS:
+            val = args.get(key)
+            if isinstance(val, str) and val.strip():
+                return _clip(val.strip().splitlines()[0], limit)
+        if args:
+            return _clip(json.dumps(args, separators=(",", ":"), ensure_ascii=False), limit)
+    elif isinstance(args, list) and args:
+        paths = [c.get("path") for c in args if isinstance(c, dict) and isinstance(c.get("path"), str)]
+        if paths:
+            return _clip(", ".join(paths), limit)
+        return _clip(json.dumps(args, separators=(",", ":"), ensure_ascii=False), limit)
+    return ""
+
+
+class Tracker:
+    def __init__(self, keep_entries=False):
+        self.events = 0
+        self.tool_calls = 0
+        self.activity = None
+        self.last_tool = None
+        self._active = {}
+        self.keep_entries = keep_entries
+        self.entries = []
+        self._text_buf = []
+        self._saw_text = False
+
+    @property
+    def active_tool(self):
+        return next(reversed(self._active.values())) if self._active else None
+
+    def _flush_text(self):
+        if self._text_buf:
+            text = "".join(self._text_buf).strip()
+            self._text_buf.clear()
+            if text:
+                self._saw_text = True
+                if self.keep_entries:
+                    self.entries.append(("assistant", text))
+
+    def _start_tool(self, name, args=None, call_id=None):
+        self._flush_text()
+        self.tool_calls += 1
+        info = {"name": str(name)}
+        brief = _brief(args)
+        if brief:
+            info["brief"] = brief
+        self.last_tool = info
+        key = call_id if call_id is not None else ("#", self.tool_calls)
+        self._active[key] = info
+        self.activity = f"tool: {info['name']}"
+        if self.keep_entries:
+            self.entries.append(("tool", info["name"], brief))
+
+    def _finish_tool(self, call_id=None):
+        if call_id is not None and call_id in self._active:
+            del self._active[call_id]
+        elif call_id is None and self._active:
+            self._active.pop(next(iter(self._active)))
+
+    def _add_text(self, text):
+        self._flush_text()
+        self.activity = "message"
+        if isinstance(text, str) and text.strip():
+            self._saw_text = True
+            if self.keep_entries:
+                self.entries.append(("assistant", text.strip()))
+
+    def _add_error(self, msg):
+        self._flush_text()
+        self.activity = "error"
+        if msg and self.keep_entries:
+            self.entries.append(("error", _clip(msg, 200)))
+
+    def feed(self, cli, e):
+        if not isinstance(e, dict):
+            return
+        self.events += 1
+        if cli == "agy":
+            ev = e.get("event")
+            if ev == "init":
+                self.activity = "started"
+            elif ev == "step_update" and isinstance(e.get("step_update"), dict):
+                su = e["step_update"]
+                st, state = su.get("step_type"), su.get("state")
+                if st == "tool":
+                    if state == "ACTIVE":
+                        info = su.get("tool_info") if isinstance(su.get("tool_info"), dict) else {}
+                        name = su.get("tool_name") or info.get("name") or "tool"
+                        self._start_tool(name, info.get("parameters"), su.get("step_index"))
+                    elif state == "DONE":
+                        self._finish_tool(su.get("step_index"))
+                elif st == "agent_response":
+                    delta = su.get("text_delta")
+                    if isinstance(delta, str) and delta:
+                        self.activity = "message"
+                        if self.keep_entries:
+                            self._text_buf.append(delta)
+                    if state == "DONE":
+                        self._flush_text()
+            elif ev == "result":
+                self._flush_text()
+                self._active.clear()
+                data = e.get("result") if isinstance(e.get("result"), dict) else {}
+                ok = data.get("status") == "SUCCESS"
+                if ok:
+                    if not self._saw_text and isinstance(data.get("response"), str) and data["response"].strip():
+                        self._add_text(data["response"])
+                    self.activity = "done"
+                else:
+                    self._add_error(data.get("error") or data.get("response") or data.get("message"))
+            elif ev == "error":
+                self._active.clear()
+                self._add_error(e.get("error") or e.get("message"))
+        elif cli == "claude":
+            kind = e.get("type")
+            if kind == "system":
+                sub = e.get("subtype")
+                if sub == "init":
+                    self.activity = "started"
+                elif sub == "thinking_tokens":
+                    self.activity = "thinking"
+            elif kind == "assistant":
+                msg = e.get("message") if isinstance(e.get("message"), dict) else {}
+                for block in msg.get("content") or ():
+                    if not isinstance(block, dict):
+                        continue
+                    btype = block.get("type")
+                    if btype == "tool_use":
+                        self._start_tool(block.get("name") or "tool", block.get("input"), block.get("id"))
+                    elif btype == "thinking":
+                        self.activity = "thinking"
+                    elif btype == "text":
+                        self._add_text(block.get("text"))
+            elif kind == "user":
+                msg = e.get("message") if isinstance(e.get("message"), dict) else {}
+                for block in msg.get("content") or ():
+                    if isinstance(block, dict) and block.get("type") == "tool_result":
+                        self._finish_tool(block.get("tool_use_id"))
+            elif kind == "result":
+                self._active.clear()
+                ok = e.get("subtype") == "success" and not e.get("is_error")
+                if ok:
+                    if not self._saw_text and isinstance(e.get("result"), str) and e["result"].strip():
+                        self._add_text(e["result"])
+                    self.activity = "done"
+                else:
+                    self._add_error(e.get("errors") or e.get("result"))
+        else:
+            kind = e.get("type")
+            if kind in ("thread.started", "turn.started"):
+                self.activity = "started"
+            elif kind == "item.started" and isinstance(e.get("item"), dict):
+                item = e["item"]
+                itype = item.get("type") or "tool"
+                cid = item.get("id")
+                if itype == "command_execution":
+                    self._start_tool("command_execution", item.get("command"), cid)
+                elif itype == "file_change":
+                    self._start_tool("file_change", item.get("changes"), cid)
+                elif itype == "collab_tool_call":
+                    self._start_tool(item.get("tool") or "collab_tool_call", item.get("prompt"), cid)
+                elif itype not in ("reasoning", "agent_message", "error"):
+                    self._start_tool(itype, item, cid)
+            elif kind == "item.completed" and isinstance(e.get("item"), dict):
+                item = e["item"]
+                itype = item.get("type")
+                if itype == "reasoning":
+                    self.activity = "thinking"
+                elif itype == "agent_message":
+                    self._add_text(item.get("text"))
+                elif itype == "error":
+                    self._add_error(item.get("message"))
+                else:
+                    self._finish_tool(item.get("id"))
+            elif kind == "turn.completed":
+                self._active.clear()
+                self.activity = "done"
+            elif kind in ("turn.failed", "error"):
+                self._active.clear()
+                self._add_error(e.get("error") or e.get("message"))
+
+    def flush(self):
+        self._flush_text()
+
+    def summary(self, running=False):
+        data = {"event_count": self.events, "tool_calls": self.tool_calls}
+        if self.activity:
+            data["activity"] = self.activity
+        if self.last_tool:
+            data["last_tool"] = self.last_tool
+        if running and self.active_tool:
+            data["active_tool"] = self.active_tool
+        return data
+
+    def heartbeat(self, elapsed, idle):
+        mins, secs = divmod(int(elapsed), 60)
+        parts = [f"[{mins}:{secs:02d}]"]
+        parts.append(f"{self.tool_calls} tools" if self.tool_calls else f"{self.events} events")
+        if self.active_tool:
+            b = f" ({_clip(self.active_tool['brief'], 60)})" if self.active_tool.get("brief") else ""
+            parts.append(f"running: {self.active_tool['name']}{b}")
+        elif self.last_tool and self.activity and self.activity.startswith("tool:"):
+            b = f" ({_clip(self.last_tool['brief'], 60)})" if self.last_tool.get("brief") else ""
+            parts.append(f"last: {self.last_tool['name']}{b}")
+        elif self.activity:
+            parts.append(self.activity)
+        if idle >= 10:
+            parts.append(f"idle {int(idle)}s")
+        return " · ".join(parts)
+
+
+def format_transcript(s, tracker, tail=0):
+    meta = [s["status"]]
+    if tracker.tool_calls:
+        meta.append(f"{tracker.tool_calls} tools")
+    if tracker.active_tool and s["status"] == "running":
+        meta.append(f"running: {tracker.active_tool['name']}")
+    out = [f'{s["run_id"]} {s["cli"]} {s["model"]} [{", ".join(meta)}]']
+    lines = []
+    for entry in tracker.entries:
+        kind = entry[0]
+        if kind == "tool":
+            lines.append(f"[tool] {entry[1]}: {entry[2]}" if entry[2] else f"[tool] {entry[1]}")
+        elif kind == "assistant":
+            lines.append(f"[assistant] {entry[1]}")
+        elif kind == "error":
+            lines.append(f"[error] {entry[1]}")
+    total = len(lines)
+    if tail > 0 and total > tail:
+        out.append(f"... (showing last {tail} of {total})")
+        lines = lines[-tail:]
+    out.extend(lines)
+    return "\n".join(out)
+
+
 def login_alert(cli):
     message = "Sign in with " + LOGIN[cli]
     print(message, file=sys.stderr, flush=True)
@@ -161,8 +421,12 @@ def supervise(folder, s, prompt, timeout):
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, interrupt)
     result = {}
+    tracker = Tracker()
     seen_event = False
     start = time.monotonic()
+    last_event = start
+    interval = heartbeat_interval()
+    next_beat = start + interval if interval > 0 else float("inf")
     with (turn/"events.jsonl").open("wb") as out, (turn/"stderr").open("wb") as err:
         with (turn/"input").open("w+") as inp:
             (turn/"input").unlink()
@@ -178,9 +442,14 @@ def supervise(folder, s, prompt, timeout):
                     ended = proc.poll() is not None
                     if cancelled or (turn/"cancel").exists():
                         return "interrupted"
-                    elapsed = time.monotonic() - start
+                    now = time.monotonic()
+                    elapsed = now - start
                     if not ended and (elapsed > timeout or (elapsed > 90 and not seen_event)):
                         return "timeout"
+                    if not ended and now >= next_beat:
+                        print(tracker.heartbeat(elapsed, now - last_event),
+                              file=sys.stderr, flush=True)
+                        next_beat = now + interval
                     pos = stream.tell()
                     line = stream.readline()
                     if not line and ended:
@@ -197,7 +466,9 @@ def supervise(folder, s, prompt, timeout):
                                 return "login_required"
                             raise
                         sid = event(s["cli"], record, result)
+                        tracker.feed(s["cli"], record)
                         seen_event = True
+                        last_event = time.monotonic()
                         if sid and sid != s.get("session_id"):
                             if s.get("session_id") or not isinstance(sid, str) or sid.startswith("-"):
                                 raise ValueError("unexpected worker session ID")
@@ -238,11 +509,28 @@ def worker(a):
                     if s["status"] == "running":
                         s["status"] = "lost"
             if a.op == "status":
+                if a.tail < 0:
+                    raise ValueError("--tail must be non-negative")
+                if a.tail and not a.transcript:
+                    raise ValueError("--tail requires --transcript")
+                tracker = Tracker(keep_entries=bool(a.transcript))
                 if s.get("artifacts"):
                     events = Path(s["artifacts"])/"events.jsonl"
                     if events.exists():
                         info = events.stat()
                         s.update(event_bytes=info.st_size, last_activity=info.st_mtime)
+                        with events.open("rb") as f:
+                            for raw in f:
+                                if not raw.strip() or (s["status"] == "running" and not raw.endswith(b"\n")):
+                                    continue
+                                try:
+                                    tracker.feed(s["cli"], json.loads(raw))
+                                except (json.JSONDecodeError, UnicodeDecodeError):
+                                    pass
+                        tracker.flush()
+                        s.update(tracker.summary(running=s["status"] == "running"))
+                if a.transcript:
+                    return format_transcript(s, tracker, tail=a.tail)
                 return s
             if s["status"] != "running":
                 raise ValueError("worker is not running")
@@ -303,6 +591,10 @@ def main():
         p.add_argument("run_id")
         if op == "run":
             p.add_argument("--cwd", type=Path, default=Path.cwd())
+        if op == "status":
+            p.add_argument("--transcript", action="store_true",
+                           help="minified transcript with tool args and assistant text")
+            p.add_argument("--tail", type=int, default=0, help="last N transcript entries")
         if op in ("run", "resume"):
             p.add_argument("--prompt-file", default="-", help="default: stdin")
             p.add_argument("--timeout", type=int, default=1800, help="seconds")
@@ -312,7 +604,7 @@ def main():
     except (OSError, ValueError, TypeError, KeyError) as exc:
         print(json.dumps({"error": str(exc)}))
         return 2
-    print(json.dumps(data))
+    print(data if isinstance(data, str) else json.dumps(data))
     return int(a.op in ("run", "resume") and data["status"] != "completed")
 
 
