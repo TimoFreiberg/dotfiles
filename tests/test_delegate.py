@@ -265,16 +265,20 @@ class DelegateTest(unittest.TestCase):
             self.assertEqual(p.returncode, 0, (p.stdout, p.stderr))
             self.assertEqual(json.loads(p.stdout)["status"], "completed")
             self.assertIn(f"running: {tool_name} ({brief})", p.stderr)
+            self.assertIn("· completed · 1 tools", p.stderr)
 
             st = self.cli("status", uid)
             self.assertEqual(st["tool_calls"], 1)
             self.assertEqual(st["last_tool"], {"name": tool_name, "brief": brief})
             self.assertEqual(st["activity"], "done")
+            self.assertGreaterEqual(st["elapsed_seconds"], 0.0)
+            self.assertNotIn("idle_seconds", st)
             self.assertNotIn("active_tool", st)
 
             tr = sp.run([SCRIPT, "status", uid, "--transcript"], cwd=self.root,
                         env=env, capture_output=True, text=True, timeout=5)
             self.assertEqual(tr.returncode, 0)
+            self.assertRegex(tr.stdout, r"\[completed, \d+:\d{2}, 1 tools\]")
             self.assertIn(f"[tool] {tool_name}: {brief}", tr.stdout)
             self.assertIn(f"[assistant] {text}", tr.stdout)
 
@@ -318,3 +322,58 @@ class DelegateTest(unittest.TestCase):
                        env=dict(self.env, DELEGATE_HEARTBEAT_SECONDS=bad),
                        capture_output=True, text=True, timeout=5)
             self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_list_runs_and_live_timing(self):
+        # Empty state directory
+        self.assertEqual(self.cli("list", "--json")["runs"], [])
+        self.cli("list", "--limit", "-1", rc=2)
+
+        r1, r2 = self.routes("agy", "--count", "2", "--portable")
+        self.cli("run", r2["run_id"], prompt="done")
+        prompt = self.root/"hang_prompt"
+        prompt.write_text("hang")
+        p = sp.Popen([SCRIPT, "run", r1["run_id"], "--prompt-file", prompt],
+                     cwd=self.root, env=self.env, stdout=sp.PIPE, stderr=sp.PIPE, text=True)
+        try:
+            for _ in range(25):
+                st = self.cli("status", r1["run_id"])
+                if st["status"] == "running" and st.get("session_id"):
+                    break
+                time.sleep(.05)
+            self.assertGreaterEqual(st["elapsed_seconds"], 0.0)
+            self.assertGreaterEqual(st["idle_seconds"], 0.0)
+
+            running = self.cli("list", "--running", "--json")["runs"]
+            self.assertEqual([r["run_id"] for r in running], [r1["run_id"]])
+            all_runs = self.cli("list", "--json")["runs"]
+            self.assertEqual(len(all_runs), 2)
+            table = sp.run([SCRIPT, "list"], cwd=self.root, env=self.env,
+                           capture_output=True, text=True, timeout=5)
+            self.assertEqual(table.returncode, 0)
+            self.assertIn(r1["run_id"], table.stdout)
+            self.assertIn(r2["run_id"], table.stdout)
+
+            self.cli("cancel", r1["run_id"])
+            _, err = p.communicate(timeout=5)
+            self.assertIn("· interrupted ·", err)
+
+            # Corrupt state and lost worker are handled cleanly by list
+            corrupt = self.root/"state"/"delegate"/("a" * 32)
+            corrupt.mkdir()
+            (corrupt/"state.json").write_text("[]")
+            lost = self.root/"state"/"delegate"/("b" * 32)
+            lost.mkdir()
+            (lost/"state.json").write_text(json.dumps({
+                "run_id": "b" * 32, "cli": "codex", "alias": "astra",
+                "status": "running", "started_at": time.time() - 60,
+            }))
+            self.assertEqual(self.cli("list", "--running", "--json")["runs"], [])
+            lost_st = self.cli("status", "b" * 32)
+            self.assertEqual(lost_st["status"], "lost")
+            self.assertNotIn("elapsed_seconds", lost_st)
+            self.assertEqual(len(self.cli("list", "--limit", "1", "--json")["runs"]), 1)
+            self.assertEqual(len(self.cli("list", "--limit", "0", "--json")["runs"]), 3)
+        finally:
+            if p.poll() is None:
+                p.terminate()
+                p.communicate(timeout=5)

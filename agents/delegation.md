@@ -68,12 +68,13 @@ until the turn finishes. Use absolute paths in prompts.
 delegate run "$id" --cwd "$workspace" --prompt-file "$brief"
 ```
 
-The parent can now check `delegate status "$id"` (adding `--transcript`, and
-optionally `--tail N`, for a minified plain-text transcript of tool calls and
-assistant messages) or request cancellation with `delegate cancel "$id"`. While
-a turn is running, the supervisor prints a compact heartbeat line to stderr
-every 30 seconds (`DELEGATE_HEARTBEAT_SECONDS`, `0` to disable). Wait for
-confirmed interruption. On a
+The parent or operator can list runs with `delegate list [--running] [--json]`,
+check `delegate status "$id"` (adding `--transcript`, and optionally `--tail N`,
+for a minified plain-text transcript of tool calls and assistant messages), or
+request cancellation with `delegate cancel "$id"`. While a turn is running, the
+supervisor prints a compact heartbeat line to stderr every 30 seconds
+(`DELEGATE_HEARTBEAT_SECONDS`, `0` to disable) and a final completion line on
+exit. Wait for confirmed interruption. On a
 successful turn, stdout contains a JSON object with the response, run ID,
 provider session ID and artifact directory. Follow up with
 `delegate resume "$id" --prompt-file "$followup"` from any host on this

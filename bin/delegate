@@ -343,8 +343,35 @@ class Tracker:
         return " · ".join(parts)
 
 
+def _format_duration(seconds):
+    mins, secs = divmod(max(0, int(seconds)), 60)
+    return f"{mins}:{secs:02d}"
+
+
+def _add_timing(s, now=None):
+    now = time.time() if now is None else now
+    started = s.get("started_at")
+    if isinstance(started, (int, float)):
+        if s["status"] == "running":
+            end = now
+        elif isinstance(s.get("ended_at"), (int, float)):
+            end = s["ended_at"]
+        elif isinstance(s.get("last_activity"), (int, float)):
+            end = s["last_activity"]
+        else:
+            end = None
+        if end is not None:
+            s["elapsed_seconds"] = round(max(0.0, end - started), 1)
+    if s["status"] == "running":
+        ref = s.get("last_activity") if isinstance(s.get("last_activity"), (int, float)) else started
+        if isinstance(ref, (int, float)):
+            s["idle_seconds"] = round(max(0.0, now - ref), 1)
+
+
 def format_transcript(s, tracker, tail=0):
     meta = [s["status"]]
+    if isinstance(s.get("elapsed_seconds"), (int, float)):
+        meta.append(_format_duration(s["elapsed_seconds"]))
     if tracker.tool_calls:
         meta.append(f"{tracker.tool_calls} tools")
     if tracker.active_tool and s["status"] == "running":
@@ -406,10 +433,10 @@ def auth_failure(message):
                      message, re.I)
 
 
-def supervise(folder, s, prompt, timeout):
+def supervise(folder, s, prompt, timeout, tracker):
     turn = folder/str(s["turn"])
     turn.mkdir()
-    s.update(status="running", artifacts=str(turn))
+    s.update(status="running", artifacts=str(turn), started_at=time.time())
     save(folder, s)
     print(f'{s["run_id"]} {s["cli"]} {s["model"]}', file=sys.stderr, flush=True)
     cancelled = False
@@ -421,7 +448,6 @@ def supervise(folder, s, prompt, timeout):
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, interrupt)
     result = {}
-    tracker = Tracker()
     seen_event = False
     start = time.monotonic()
     last_event = start
@@ -491,6 +517,111 @@ def supervise(folder, s, prompt, timeout):
     return "failed"
 
 
+def inspect_run(folder, lock=None, keep_entries=False):
+    def read_state(lk):
+        s = json.loads((folder/"state.json").read_text())
+        if not isinstance(s, dict) or not isinstance(s.get("status"), str) or not isinstance(s.get("run_id"), str):
+            raise ValueError("invalid state.json")
+        if s["status"] == "running":
+            try:
+                fcntl.flock(lk, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                pass
+            else:
+                s = json.loads((folder/"state.json").read_text())
+                if not isinstance(s, dict) or not isinstance(s.get("status"), str):
+                    raise ValueError("invalid state.json")
+                if s["status"] == "running":
+                    s["status"] = "lost"
+        return s
+
+    if lock is not None:
+        s = read_state(lock)
+    else:
+        with (folder/"lock").open("a") as lk:
+            s = read_state(lk)
+    tracker = Tracker(keep_entries=keep_entries)
+    if s.get("artifacts"):
+        events = Path(s["artifacts"])/"events.jsonl"
+        if events.exists():
+            info = events.stat()
+            s.update(event_bytes=info.st_size, last_activity=info.st_mtime)
+            with events.open("rb") as f:
+                for raw in f:
+                    if not raw.strip() or (s["status"] == "running" and not raw.endswith(b"\n")):
+                        continue
+                    try:
+                        tracker.feed(s["cli"], json.loads(raw))
+                    except (json.JSONDecodeError, UnicodeDecodeError):
+                        pass
+            tracker.flush()
+            s.update(tracker.summary(running=s["status"] == "running"))
+    _add_timing(s)
+    return s, tracker
+
+
+def _format_list_row(s):
+    who = f'{s.get("alias", "-")}/{s.get("cli", "-")}'
+    elapsed = (_format_duration(s["elapsed_seconds"])
+               if isinstance(s.get("elapsed_seconds"), (int, float)) else "-")
+    tools = f'{s["tool_calls"]}t' if isinstance(s.get("tool_calls"), int) else "-"
+    cwd = Path(s["cwd"]).name if isinstance(s.get("cwd"), str) and s["cwd"] else "-"
+    detail = ""
+    active = s.get("active_tool") if isinstance(s.get("active_tool"), dict) else None
+    last = s.get("last_tool") if isinstance(s.get("last_tool"), dict) else None
+    if active and active.get("name"):
+        detail = f'running: {active["name"]}' + (f' ({_clip(active["brief"], 40)})' if active.get("brief") else "")
+    elif last and last.get("name") and s.get("status") == "running":
+        detail = f'last: {last["name"]}' + (f' ({_clip(last["brief"], 40)})' if last.get("brief") else "")
+    elif isinstance(s.get("activity"), str):
+        detail = s["activity"]
+    if isinstance(s.get("idle_seconds"), (int, float)) and s["idle_seconds"] >= 10:
+        detail = f'{detail} (idle {int(s["idle_seconds"])}s)' if detail else f'idle {int(s["idle_seconds"])}s'
+    return f'{s["run_id"]}  {s["status"]:<11}  {who:<14}  {elapsed:>5}  {tools:>4}  {cwd:<16}  {detail}'.rstrip()
+
+
+def list_runs(a):
+    if a.limit < 0:
+        raise ValueError("--limit must be non-negative")
+    candidates = []
+    if ROOT.is_dir():
+        for entry in ROOT.iterdir():
+            if not (entry.is_dir() and re.fullmatch("[0-9a-f]{32}", entry.name)):
+                continue
+            sf = entry/"state.json"
+            if not sf.is_file():
+                continue
+            try:
+                mtime = sf.stat().st_mtime
+            except OSError:
+                continue
+            candidates.append((mtime, entry.name, entry))
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    runs, rows = [], []
+    for _, _, folder in candidates:
+        try:
+            if a.running:
+                raw_state = json.loads((folder/"state.json").read_text())
+                if not isinstance(raw_state, dict) or raw_state.get("status") != "running":
+                    continue
+            s, _ = inspect_run(folder, keep_entries=False)
+            if a.running and s["status"] != "running":
+                continue
+            row = None if a.json else _format_list_row(s)
+        except (OSError, ValueError, TypeError, KeyError):
+            continue
+        runs.append(s)
+        if row is not None:
+            rows.append(row)
+        if a.limit and len(runs) >= a.limit:
+            break
+    if a.json:
+        return {"runs": runs}
+    if not rows:
+        return "no running workers" if a.running else "no runs"
+    return "\n".join(rows)
+
+
 def worker(a):
     if not re.fullmatch("[0-9a-f]{32}", a.run_id):
         raise ValueError("invalid run ID")
@@ -498,6 +629,15 @@ def worker(a):
     with (folder/"lock").open("a") as lock:
         # Observers must never prevent a worker starting.
         if a.op in ("status", "cancel"):
+            if a.op == "status":
+                if a.tail < 0:
+                    raise ValueError("--tail must be non-negative")
+                if a.tail and not a.transcript:
+                    raise ValueError("--tail requires --transcript")
+                s, tracker = inspect_run(folder, lock=lock, keep_entries=bool(a.transcript))
+                if a.transcript:
+                    return format_transcript(s, tracker, tail=a.tail)
+                return s
             s = json.loads((folder/"state.json").read_text())
             if s["status"] == "running":
                 try:
@@ -508,30 +648,6 @@ def worker(a):
                     s = json.loads((folder/"state.json").read_text())
                     if s["status"] == "running":
                         s["status"] = "lost"
-            if a.op == "status":
-                if a.tail < 0:
-                    raise ValueError("--tail must be non-negative")
-                if a.tail and not a.transcript:
-                    raise ValueError("--tail requires --transcript")
-                tracker = Tracker(keep_entries=bool(a.transcript))
-                if s.get("artifacts"):
-                    events = Path(s["artifacts"])/"events.jsonl"
-                    if events.exists():
-                        info = events.stat()
-                        s.update(event_bytes=info.st_size, last_activity=info.st_mtime)
-                        with events.open("rb") as f:
-                            for raw in f:
-                                if not raw.strip() or (s["status"] == "running" and not raw.endswith(b"\n")):
-                                    continue
-                                try:
-                                    tracker.feed(s["cli"], json.loads(raw))
-                                except (json.JSONDecodeError, UnicodeDecodeError):
-                                    pass
-                        tracker.flush()
-                        s.update(tracker.summary(running=s["status"] == "running"))
-                if a.transcript:
-                    return format_transcript(s, tracker, tail=a.tail)
-                return s
             if s["status"] != "running":
                 raise ValueError("worker is not running")
             (Path(s["artifacts"])/"cancel").touch()
@@ -553,10 +669,11 @@ def worker(a):
         if not prompt.strip() or a.timeout <= 0:
             raise ValueError("need a nonempty prompt and positive timeout")
         s["turn"] += 1
-        for key in ("error", "exit_code", "login", "artifacts"):
+        for key in ("error", "exit_code", "login", "artifacts", "started_at", "ended_at"):
             s.pop(key, None)
+        tracker = Tracker()
         try:
-            s["status"] = supervise(folder, s, prompt, a.timeout)
+            s["status"] = supervise(folder, s, prompt, a.timeout, tracker)
         except (OSError, ValueError, TypeError, KeyError, sp.SubprocessError) as exc:
             s.update(status="failed", error=str(exc))
         if s["status"] == "failed" and s.get("artifacts"):
@@ -566,10 +683,19 @@ def worker(a):
                     f.seek(max(0, f.seek(0, 2) - 16384))
                     if auth_failure(f.read().decode(errors="replace")):
                         s["status"] = "login_required"
+        if "started_at" in s:
+            s["ended_at"] = time.time()
         if s["status"] == "login_required":
             s["login"] = LOGIN[s["cli"]]
             login_alert(s["cli"])
         save(folder, s)
+        if "started_at" in s:
+            elapsed = _format_duration(round(max(0.0, s["ended_at"] - s["started_at"]), 1))
+            count = f"{tracker.tool_calls} tools" if tracker.tool_calls else f"{tracker.events} events"
+            try:
+                print(f"[{elapsed}] · {s['status']} · {count}", file=sys.stderr, flush=True)
+            except OSError:
+                pass
         if s["status"] == "completed":
             return dict(s, response=(Path(s["artifacts"])/"response").read_text())
         return s
@@ -586,6 +712,10 @@ def main():
     size = p.add_mutually_exclusive_group()
     size.add_argument("--count", type=int, default=1)
     size.add_argument("--all", action="store_true")
+    p = subs.add_parser("list", help="list recent or running workers")
+    p.add_argument("--running", action="store_true", help="only show active workers")
+    p.add_argument("--limit", type=int, default=10, help="max runs to show (0 for all)")
+    p.add_argument("--json", action="store_true", help="output JSON")
     for op in ("run", "resume", "status", "cancel"):
         p = subs.add_parser(op)
         p.add_argument("run_id")
@@ -600,7 +730,12 @@ def main():
             p.add_argument("--timeout", type=int, default=1800, help="seconds")
     a = parser.parse_args()
     try:
-        data = resolve(a) if a.op == "resolve" else worker(a)
+        if a.op == "resolve":
+            data = resolve(a)
+        elif a.op == "list":
+            data = list_runs(a)
+        else:
+            data = worker(a)
     except (OSError, ValueError, TypeError, KeyError) as exc:
         print(json.dumps({"error": str(exc)}))
         return 2
