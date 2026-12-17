@@ -26,6 +26,7 @@ done
 SCRIPT_DIR="$(cd -- "$(dirname -- "$_src")" && pwd -P)"
 unset _src _dir
 UPDATE_RELEASES_BIN="$(cd -- "$SCRIPT_DIR/.." && pwd -P)/update-releases"
+UPDATE_AGENT_CLIS_BIN="$(cd -- "$SCRIPT_DIR/../.." && pwd -P)/scripts/update-agent-clis"
 STATE_ROOT="${XDG_STATE_HOME:-$HOME/.local/state}/fleet-update"
 LOCK_DIR="$STATE_ROOT/lock"
 
@@ -567,6 +568,19 @@ deploy_local_mac() {
     HOMEBREW_NO_AUTO_UPDATE=1 brew upgrade || echo "  ⚠ brew upgrade had errors"
     brew cleanup || true
   fi
+
+  if [ -x "$UPDATE_AGENT_CLIS_BIN" ]; then
+    echo "  Updating agent CLIs..."
+    if [ "$VERBOSE" = "1" ]; then
+      "$UPDATE_AGENT_CLIS_BIN" || echo "  ⚠ agent CLI update had errors" >&2
+    else
+      local agent_log="$tmp_work/local-agent-clis.log"
+      if ! "$UPDATE_AGENT_CLIS_BIN" >"$agent_log" 2>&1; then
+        echo "  ⚠ agent CLI update had errors:" >&2
+        tail -n 20 "$agent_log" >&2
+      fi
+    fi
+  fi
 }
 
 deploy_remote_hosts() {
@@ -773,6 +787,19 @@ if [ -n "$hm_cfg" ]; then
         printf '%s\n' "$cfg_diff" | sed 's/^/  /'
       fi
     fi
+  fi
+fi
+
+if [ -x "$HOME/dotfiles/scripts/update-agent-clis" ]; then
+  if [ "$verbose" = "1" ]; then
+    "$HOME/dotfiles/scripts/update-agent-clis" || echo "  ⚠ agent CLI update had errors" >&2
+  else
+    agent_log="$(mktemp)"
+    if ! "$HOME/dotfiles/scripts/update-agent-clis" >"$agent_log" 2>&1; then
+      echo "  ⚠ agent CLI update had errors:" >&2
+      tail -n 20 "$agent_log" >&2
+    fi
+    rm -f "$agent_log"
   fi
 fi
 EOF

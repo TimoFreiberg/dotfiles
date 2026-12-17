@@ -14,11 +14,6 @@
   xdg.dataFile = {
     "polytoken/AGENTS.md".source = ../../config/polytoken/data-AGENTS.md;
   };
-  home.packages = with pkgs; [
-    antigravity-cli
-    claude-code
-    codex
-  ];
   home.file = let
     # Link skills individually so locally installed siblings can coexist.
     # Import the whole root so sibling links resolve through the store.
@@ -48,7 +43,7 @@
       };
     };
     ".local/bin/delegate".source = pkgs.writeShellScript "delegate" ''
-      export PATH="$PATH:$HOME/.nix-profile/bin:$HOME/.local/bin:${lib.makeBinPath [ pkgs.antigravity-cli pkgs.claude-code pkgs.codex ]}"
+      export PATH="$PATH:$HOME/.nix-profile/bin:$HOME/.local/bin"
       exec ${pkgs.python3}/bin/python3 "${config.dotfiles.repoDir}/bin/delegate" "$@"
     '';
   };
@@ -59,6 +54,12 @@
       run mkdir -p "$(dirname "$target")"
       run install -m 600 ${../../agents/delegate.example.json} "$target"
     fi
+  '';
+  # Install claude, codex, and agy via their official installers when absent from ~/.local/bin.
+  home.activation.installAgentClis = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:${lib.makeBinPath [ pkgs.bash pkgs.coreutils pkgs.curl pkgs.gnugrep pkgs.gnused pkgs.gnutar pkgs.gzip pkgs.jq pkgs.zstd ]}:$PATH" \
+      $DRY_RUN_CMD ${pkgs.bash}/bin/bash ${../../scripts/update-agent-clis} --install-only || \
+      echo "warning: one or more agent CLI installers failed (will retry on next switch/update)" >&2
   '';
   # Polytoken ignores symlinks at ~/.config/polytoken/AGENTS.md, so copy it as a 0600 regular file.
   home.activation.materializePolytokenAgentsMd = lib.hm.dag.entryAfter [ "writeBoundary" ] ''

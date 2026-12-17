@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Install (via official installers) and update the claude, codex, and agy CLIs
+# under $HOME/.local/bin.
+#
+# Usage:
+#   update-agent-clis                Install if missing, otherwise run `<tool> update`
+#   update-agent-clis --install-only Install missing CLIs only (used by Home Manager activation)
+
+INSTALL_ONLY=0
+if [ "${1:-}" = "--install-only" ]; then
+  INSTALL_ONLY=1
+fi
+
+export PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH"
+mkdir -p "$HOME/.local/bin"
+
+had_errors=0
+
+install_tool() {
+  local tool="$1"
+  echo "  Installing $tool via official installer..."
+  case "$tool" in
+    claude)
+      curl -fsSL https://claude.ai/install.sh | bash
+      ;;
+    codex)
+      CODEX_NON_INTERACTIVE=true sh -c 'curl -fsSL https://chatgpt.com/codex/install.sh | sh'
+      ;;
+    agy)
+      curl -fsSL https://antigravity.google/cli/install.sh | bash
+      ;;
+    *)
+      echo "  ⚠ Unknown agent CLI: $tool" >&2
+      return 1
+      ;;
+  esac
+}
+
+for tool in claude codex agy; do
+  bin="$HOME/.local/bin/$tool"
+  if [ ! -x "$bin" ]; then
+    if ! install_tool "$tool"; then
+      echo "  ⚠ $tool install failed" >&2
+      had_errors=1
+    fi
+  elif [ "$INSTALL_ONLY" -eq 0 ]; then
+    echo "  Updating $tool..."
+    if ! "$bin" update; then
+      echo "  ⚠ $tool update failed" >&2
+      had_errors=1
+    fi
+  fi
+done
+
+exit "$had_errors"

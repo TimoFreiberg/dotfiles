@@ -296,6 +296,14 @@ nvim +PlugClean +PlugInstall +PlugUpdate +qall; or begin
     echo "  ⚠ nvim plugin update failed (exit $status)"
     set had_errors 1
 end
+
+if test -x "$HOME/dotfiles/scripts/update-agent-clis"
+    echo "  Updating agent CLIs (claude, codex, agy)..."
+    "$HOME/dotfiles/scripts/update-agent-clis"; or begin
+        echo "  ⚠ agent CLI update failed (exit $status)"
+        set had_errors 1
+    end
+end
 echo ""
 
 # Presence check: Nix-managed tools plus commands provisioned outside Nix.
@@ -304,7 +312,7 @@ echo " Tool presence check"
 echo "──────────────────────────────────────────"
 
 set -l tools_to_check \
-    atuin bat bun cargo cargo-binstall cargo-nextest cargo-sweep \
+    agy atuin bat bun cargo cargo-binstall cargo-nextest cargo-sweep claude codex \
     curl direnv eza fd fish fzf gh git home-manager jcw jj just lavish-axi nix nvim polytoken rg \
     rustc rustup shellcheck ssh starship tig tmux tokei trash uv zoxide zstd
 
