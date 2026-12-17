@@ -40,23 +40,45 @@ def save(folder, state):
     tmp.replace(folder/"state.json")
 
 
-def resolve(a):
+def load_config():
     if not CONFIG.is_file():
         raise ValueError(f"copy agents/delegate.example.json from dotfiles to {CONFIG}")
     config = json.loads(CONFIG.read_text())
-    names = config["groups"][a.group]
+    groups = config.get("groups")
+    targets = config.get("targets")
+    if not isinstance(groups, dict) or not isinstance(targets, dict):
+        raise ValueError("config must define 'groups' and 'targets' objects")
+    overlap = sorted(set(groups) & set(targets))
+    if overlap:
+        raise ValueError(f"config names cannot be both groups and targets: {', '.join(overlap)}")
+    return config
+
+
+def resolve(a):
+    config = load_config()
+    groups, targets = config["groups"], config["targets"]
+    if a.name in groups:
+        names = groups[a.name]
+        kind = "group"
+    elif a.name in targets:
+        names = [a.name]
+        kind = "target"
+    else:
+        raise ValueError(f"unknown group or target: {a.name}")
     if not isinstance(names, list) or not names or a.count < 1:
         raise ValueError("expected a nonempty group and positive count")
     routes, seen = [], set()
     for alias in names:
-        target = config["targets"][alias]
+        if alias not in targets or not isinstance(targets[alias], dict):
+            raise ValueError(f"unknown target {alias} in {a.name}")
+        target = targets[alias]
         cli, model = target["cli"], target["model"]
         if (cli not in CLIS or not isinstance(model, str) or not model.strip()
                 or model.startswith("-")):
             raise ValueError(f"invalid target {alias}")
         if cli in seen:
             if a.all:
-                raise ValueError(f"duplicate family in {a.group}: {cli}")
+                raise ValueError(f"duplicate family in {a.name}: {cli}")
             continue
         seen.add(cli)
         native = cli == a.host and not a.portable
@@ -65,14 +87,14 @@ def resolve(a):
         if not a.all and len(routes) == a.count:
             break
     if not a.all and len(routes) != a.count:
-        raise ValueError(f"{a.group} has only {len(routes)} distinct families")
+        raise ValueError(f"{a.name} has only {len(routes)} distinct families")
     for route in routes:
         if route["action"] == "run":
             route["run_id"] = uuid.uuid4().hex
             folder = ROOT/route["run_id"]
             folder.mkdir(parents=True)
             save(folder, dict(route, status="ready", turn=0))
-    return dict(group=a.group, routes=routes)
+    return {kind: a.name, "routes": routes}
 
 
 def command(s):
@@ -706,7 +728,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="op", required=True)
     p = subs.add_parser("resolve", help="plan a batch without launching agents")
-    p.add_argument("group")
+    p.add_argument("name", help="group name or target alias")
     p.add_argument("--host", choices=CLIS, required=True)
     p.add_argument("--portable", action="store_true")
     size = p.add_mutually_exclusive_group()

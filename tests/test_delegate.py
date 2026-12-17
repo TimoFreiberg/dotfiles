@@ -133,6 +133,38 @@ class DelegateTest(unittest.TestCase):
         self.assertFalse((self.root/"state").exists())
         self.cli("status", "../x", rc=2)
 
+    def test_direct_target_and_council_resolution(self):
+        res = self.cli("resolve", "astra", "--host", "claude")
+        self.assertEqual(res["target"], "astra")
+        self.assertEqual(len(res["routes"]), 1)
+        self.assertEqual(res["routes"][0]["action"], "run")
+        self.assertEqual(res["routes"][0]["cli"], "codex")
+
+        native = self.cli("resolve", "astra", "--host", "codex")
+        self.assertEqual(native["target"], "astra")
+        self.assertEqual(native["routes"][0]["action"], "native")
+
+        err = self.cli("resolve", "astra", "--host", "agy", "--count", "2", rc=2)
+        self.assertIn("distinct families", err["error"])
+
+        missing = self.cli("resolve", "no_such_name", "--host", "agy", rc=2)
+        self.assertIn("unknown group or target", missing["error"])
+
+        council = self.cli("resolve", "council", "--host", "agy", "--all")
+        self.assertEqual(council["group"], "council")
+        self.assertEqual([r["alias"] for r in council["routes"]], ["astra", "opus", "neon"])
+        self.assertEqual([r["action"] for r in council["routes"]], ["run", "run", "native"])
+
+    def test_reject_group_target_name_collision(self):
+        cfg = json.loads(self.cfg.read_text())
+        cfg["groups"]["astra"] = ["opus"]
+        self.cfg.write_text(json.dumps(cfg))
+        # Fails even when resolving an unrelated group.
+        err = self.cli("resolve", "docs", "--host", "agy", rc=2)
+        self.assertIn("both groups and targets", err["error"])
+        self.assertIn("astra", err["error"])
+        self.assertFalse((self.root/"state").exists())
+
     def test_portable_and_pinned(self):
         routes = self.routes("codex", "--all", "--portable")
         self.assertEqual(len(routes), 3)

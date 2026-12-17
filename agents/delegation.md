@@ -21,11 +21,13 @@ or Claude Code and Antigravity's `--dangerously-skip-permissions`. Workers
 can read credentials and modify files. A reviewer's no-edit instruction
 isn't an enforced boundary. Use trusted workspaces.
 
-The example assigns independent prose review to `prose_editor` and planning
-a commit split to `commit_reorganizer`. The `implementer` still applies the
-split. Pick the first model for each role on each machine. If your local
-config predates these groups, add them and any new target aliases there.
-Home Manager preserves existing configs.
+The example assigns independent prose review to `prose_editor`, planning
+a commit split to `commit_reorganizer`, and cross-family council discussions to
+`council`. The `implementer` still applies the split. Pick the first model for
+each role on each machine. If your local config predates these groups, add them
+and any new target aliases there. Home Manager preserves existing configs. Group
+names and target aliases must be disjoint; `delegate resolve` rejects configs
+where a name appears in both.
 
 ## Desktop, CLI and SSH
 
@@ -82,8 +84,9 @@ machine. The external CLI must still have the original session. Native
 handles stay with their parent. Add `--portable` to resolve when every
 reviewer must be reachable from another desktop.
 
-Groups are ordered. One CLI represents one family. Default to one worker,
-use `--count N` for the first N distinct families, or `--all` for the
+Groups are ordered. One CLI represents one family. `resolve` accepts either a
+group name or a single target alias (e.g. `astra` or `opus`). Default to one
+worker, use `--count N` for the first N distinct families, or `--all` for the
 entire group. Resolve rejects insufficient diversity. Hosting changes
 execution only. For example, from Codex the same roster uses a native
 Astra and external Opus. From Antigravity both are external.

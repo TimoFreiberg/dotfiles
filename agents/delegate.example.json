@@ -13,6 +13,7 @@
     "review_routine": ["astra"],
     "review_thorough": ["astra", "opus", "neon"],
     "review_maintainer": ["opus"],
-    "review_critical": ["astra", "opus", "neon"]
+    "review_critical": ["astra", "opus", "neon"],
+    "council": ["astra", "opus", "neon"]
   }
 }
