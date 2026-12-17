@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Ensure the plan-task skill is loaded whenever operating in Polytoken's plan facet.
+"""Ensure the plan-task skill is loaded when planning in Polytoken or Antigravity.
 
-Uses a lightweight per-session marker file in the system temp directory instead of
-parsing session logs:
+Polytoken uses a lightweight per-session marker file in the system temp
+directory instead of parsing session logs:
 - pre_model_turn: in `plan` facet, reminds the model to load `plan-task` until marked.
 - pre_tool_use (skill): synchronously marks `plan-task` loaded when invoked.
 - pre_tool_use (write_plan): blocks `write_plan` in `plan` facet if not yet loaded.
 - pre_user_prompt: marks `plan-task` loaded if the user explicitly referenced it.
 - post_clear / post_compaction: clears the marker so the skill is reloaded.
+
+Antigravity uses a `PreInvocation` hook:
+- On `invocationNum == 0`, when `lastUserInput` invokes `/plan` (and not
+  `/plan-task`), injects `plan-task/SKILL.md` once per conversation via
+  `injectSteps`.
 """
 
 from __future__ import annotations
@@ -32,6 +37,8 @@ DENY_REASON = (
 USER_REF_RE = re.compile(
     r"(?:@s(?:kill)?:plan-task\b|<polytoken-ref\b[^>]*\btype=[\"']skill[\"'][^>]*\bname=[\"']plan-task[\"'])"
 )
+AGY_PLAN_CMD_RE = re.compile(r"(?:^|\s)/plan(?=\s|$|[.,!?:;])")
+AGY_PLAN_TASK_CMD_RE = re.compile(r"(?:^|\s)/plan-task(?=\s|$|[.,!?:;])")
 
 
 def read_payload() -> dict[str, object]:
@@ -95,8 +102,87 @@ def emit(obj: dict[str, object]) -> int:
     return 0
 
 
+def agy_marker_path(payload: dict[str, object]) -> Path | None:
+    artifact_dir = payload.get("artifactDirectoryPath")
+    if isinstance(artifact_dir, str) and artifact_dir.strip():
+        return Path(artifact_dir) / "scratch" / ".plan-task-injected"
+    conv_id = payload.get("conversationId")
+    if isinstance(conv_id, str) and conv_id.strip():
+        safe_id = re.sub(r"[^A-Za-z0-9_.-]", "_", conv_id.strip())
+        return Path(tempfile.gettempdir()) / f"agy-plan-task-injected-{safe_id}"
+    return None
+
+
+def plan_task_skill_path() -> Path | None:
+    candidates = (
+        Path.home() / ".agents" / "skills" / SKILL_NAME / "SKILL.md",
+        Path(__file__).resolve().parents[1] / "skills" / SKILL_NAME / "SKILL.md",
+    )
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
+
+
+def handle_antigravity(payload: dict[str, object]) -> int:
+    if payload.get("hookEventName") != "PreInvocation":
+        return emit({})
+    if payload.get("invocationNum") != 0:
+        return emit({})
+
+    last_input = payload.get("lastUserInput")
+    if not isinstance(last_input, str):
+        return emit({})
+    if not AGY_PLAN_CMD_RE.search(last_input) or AGY_PLAN_TASK_CMD_RE.search(last_input):
+        return emit({})
+
+    marker = agy_marker_path(payload)
+    if is_loaded(marker):
+        return emit({})
+
+    skill_path = plan_task_skill_path()
+    if skill_path is None:
+        return emit({})
+    try:
+        content = skill_path.read_text().strip()
+    except OSError:
+        return emit({})
+    if not content:
+        return emit({})
+
+    if marker is not None:
+        try:
+            marker.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        mark_loaded(marker)
+
+    message = (
+        f"Loaded `{SKILL_NAME}` skill from `{skill_path}` "
+        "(auto-loaded because `/plan` was invoked). Follow it alongside `/plan`.\n\n"
+        f"{content}"
+    )
+    return emit(
+        {
+            "injectSteps": [
+                {
+                    "systemMessage": {
+                        "systemMessage": message,
+                    }
+                }
+            ]
+        }
+    )
+
+
 def main() -> int:
     event = os.environ.get("POLYTOKEN_HOOK_EVENT", "")
+    if not event:
+        payload = read_payload()
+        if payload.get("hookEventName"):
+            return handle_antigravity(payload)
+        return 0
+
     facet = os.environ.get("POLYTOKEN_FACET_NAME", "")
     marker = marker_path()
 

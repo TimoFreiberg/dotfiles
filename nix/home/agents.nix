@@ -38,6 +38,14 @@
           }
         ];
       };
+      ensure-plan-task-on-plan = {
+        PreInvocation = [
+          {
+            type = "command";
+            command = "${pkgs.python3}/bin/python3 \"${config.dotfiles.repoDir}/agents/hooks/ensure-plan-task-skill.py\"";
+          }
+        ];
+      };
     };
     ".local/bin/delegate".source = pkgs.writeShellScript "delegate" ''
       export PATH="$PATH:$HOME/.nix-profile/bin:$HOME/.local/bin:${lib.makeBinPath [ pkgs.antigravity-cli pkgs.claude-code pkgs.codex ]}"
