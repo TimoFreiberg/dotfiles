@@ -3,60 +3,73 @@ name: plan-task
 description: "Use when writing an implementation plan for a task."
 ---
 
+Follow this order: interview first, draft the plan, run the plan review loop,
+and only then present the plan for operator approval. Resolve or explicitly
+defer every open question before approval so approval never covers undecided
+scope. After approval, load `orchestrator` for execution. Do not implement or
+review code in the planning session.
+
 Check for open decisions, hidden assumptions, or a cheaper change on another
-system with `grill-me` before writing the plan; skip the interview when the
+system with `grill-me` before drafting the plan. Skip the interview when the
 brief and code already settle it, but still confirm the boundary and stated
 assumptions. In-scope work that isn't planned needs an operator-approved
 deferral with bounds: what execution may do meanwhile and what it must not
 decide.
 
-Choose a review level per the `review-tiers` skill. Open the plan with
-“Execute with the `orchestrator` skill (review level: <level>).”
+If the host provides a plan artifact or template, write into it instead of
+creating a second document or competing headings. Choose a review level per the
+`review-tiers` skill and include the directive "Execute with the `orchestrator`
+skill (review level: <level>)." near the top of the plan (opening line when the
+template allows it). Ensure the plan contains:
+
+- Acceptance criteria, naming how each will be checked (lasting test, one-off
+  command or script, or human check).
+- Invariants and an independently reviewable commit sequence for meaningful
+  changes.
+- Approved deferrals (with bounds) and stated priorities so implementers and
+  reviewers preserve them. Ask when competing priorities would materially
+  change the approach.
+- A short `Human decisions` section (`none` when empty) listing choices the
+  operator explicitly made or confirmed, distinct from open review items, so
+  downstream passes know what carries operator authority.
 
 Plan the simplest correct design that serves the task's goals, including the
 operator's stated ambition, operational constraints, and cheap human
-verification—prefer changes whose correctness a human can establish easily,
-which does not mean minimizing diff size. For meaningful changes, state the
-invariants and an independently reviewable commit sequence. If the project's
-`AGENTS.md` says "no human code review", skip review-oriented staging and
-human code-review artifacts while keeping planning, tests, correctness review,
-and product/architecture artifacts. Otherwise, ask whether the work is headed
-for human review or a PR and which review artifacts to generate at the
-end—suggesting a Markdown PR description draft—and record the choice
-as a "Review artifacts:" line (`none` if declined).
-Carry any stated priorities into the plan
-so implementers and reviewers preserve them. Ask when competing priorities
-would materially change the approach.
-
-Complexity must earn its place through a requirement, a concrete risk, or a
-simplification. Prefer what the codebase and its dependencies already provide.
-Respect real trust boundaries and secret handling. Surface safeguards that
-materially restrict useful behavior or introduce operational prerequisites in
-the plan's summary, with their tradeoffs, before approval. Clarify whether the
-tool or its operator is responsible for them.
+verification. Prefer changes whose correctness a human can establish easily,
+which does not mean minimizing diff size. Complexity must earn its place
+through a requirement, a concrete risk, or a simplification. Prefer what the
+codebase and its dependencies already provide. Respect real trust boundaries
+and secret handling. Surface safeguards that materially restrict useful
+behavior or introduce operational prerequisites in the plan's summary, with
+their tradeoffs, before approval, and clarify whether the tool or its operator
+is responsible for them.
 
 Distinguish lasting regression coverage from one-off verification that the
-change was carried out. Name how each acceptance criterion will be checked.
-Commit tests that protect meaningful behavior. Prefer standalone commands or
-temporary scripts outside the committed deliverable for change-specific
-verification. If temporary tests are added to the repository, identify them in
-the plan and remove them after review, then verify the final deliverable with
-the retained checks.
+change was carried out. Commit tests that protect meaningful behavior, and
+prefer extending an existing test with a new assertion over duplicating setup
+in a new test. Prefer standalone commands or temporary scripts outside the
+committed deliverable for change-specific verification. If temporary tests are
+added to the repository, identify them in the plan and remove them after
+review, then verify the final deliverable with the retained checks.
 
-Include a short `Human decisions` section (write `none` when empty) listing
-choices the operator explicitly made or confirmed, so downstream passes know
-what carries operator authority.
+If the host provides a built-in plan reviewer that accepts extra instructions
+and can read [references/reviewer.md](references/reviewer.md), pass it the
+absolute path to that file instead of running a second reviewer. Otherwise, use
+the `delegate` skill to launch a plan reviewer from `review_thorough` with the
+absolute path to [references/reviewer.md](references/reviewer.md), the plan,
+the user's request, and key files inspected.
 
-Use the `delegate` skill to launch a plan reviewer from `review_thorough`. Ask it
-to flag unnecessary machinery already in the plan, not just missing pieces,
-while respecting the distinction between lasting regression coverage and
-one-off verification.
-Findings that add scope pass the same test: accept those that close a real
-requirements or verification gap, address a concrete risk, or simplify the
-implementation; rebut the rest briefly with evidence. Do not add machinery
-merely to satisfy a review finding.
+Check the reviewer's `limitations` before accepting the result. Resolve
+material gaps or raise them with the operator; an incomplete review is not a
+pass. Accept findings that close a real requirements or verification gap,
+address a concrete risk, or simplify the implementation. Rebut the rest briefly
+with evidence. Do not add machinery merely to satisfy a review finding. If a
+finding flags missing test infrastructure for a core behavior, ask the operator
+whether to accept the risk, cut scope, build the infrastructure in this plan,
+or spin it off, and record their choice under `Human decisions`.
 
-Fix accepted findings by tightening existing text before adding more, and
-give later rounds only the plan diff, earlier findings, and rebuttals.
-At the level's round cap, or when findings go in circles, ask the operator.
-A fix that changes a consequential decision goes back to the operator too.
+Fix accepted findings by tightening existing text before adding more. Re-run
+the reviewer after any round that fixed a critical or high finding, giving
+later rounds only the plan diff, earlier findings, and rebuttals. At the
+level's round cap, or when findings go in circles, ask the operator. A fix that
+changes a consequential decision goes back to the operator too.

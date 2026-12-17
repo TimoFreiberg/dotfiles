@@ -17,11 +17,10 @@ code yourself.
   recorded, choose one and state it with a one-line reason in your first
   message.
 - **Plan (optional):** when given an approved plan, extract its acceptance
-  criteria, stated priorities, non-goals, approved deferrals, `Human
-  decisions`, and `Review artifacts:` line (default `none`). When run
-  standalone without a plan, judge Correctness against the commit messages and
-  stated intent, default `Review artifacts:` to `none` unless asked, and note
-  that no plan was provided in the report.
+  criteria, stated priorities, non-goals, approved deferrals, and `Human
+  decisions`. When run standalone without a plan, judge Correctness against the
+  commit messages and stated intent, and note that no plan was provided in the
+  report.
 - **Blocked scope (optional):** any planned work left unimplemented.
 
 Use the `delegate` skill for each batch. Use `implementer` for repair,
@@ -48,7 +47,7 @@ parallel with the level's Correctness count):
   checks as appropriate.
 - **Maintainer & leanness** (read-only, fresh eyes; receives repo access,
   `<base>..<baseline>`, any blocked scope, and only the plan's `Human
-  decisions` section when present — never the full plan or plan path): report:
+  decisions` section when present, never the full plan or plan path): report:
   - **Simplifications & improvements:** unnecessary machinery, dead code,
     bespoke helpers that existing facilities can replace, conflicting wiring,
     tests that add no lasting confidence, and fresh-eyes ways to make the
@@ -113,11 +112,10 @@ designated) or defer cleanup and report why.
 ## 4. Prose
 
 Once cleanup is complete, skipped, or deferred, run the `prose` skill on
-`<base>..<latest>` (writer-only for `routine`; full editor loop for
-`thorough`, `critical`, or when review artifacts are requested) and commit
-its file edits. When the plan defines a commit sequence, squash edits into the
-commits they change and re-verify each affected commit. Record the final commit
-ID after this step.
+`<base>..<latest>` (writer-only for `routine`; full editor loop for `thorough`
+and `critical`) and commit its file edits. When the plan defines a commit
+sequence, squash edits into the commits they change and re-verify each affected
+commit. Record the final commit ID after this step.
 
 ## 5. End-of-run passes
 
@@ -147,15 +145,15 @@ original handle; mark anything still open `unresolved`. If
 repair edits files, re-run `prose` on the touched files as in step 4 and
 update `<final>`.
 
-### Commit reorganization (human-reviewed work only)
+### Commit reorganization
 
-Skip when `Review artifacts:` is `none` or when Cleanup was deferred. To avoid
-adding latency, overlap planning with Cold PR review:
+Skip when Cleanup was deferred. To avoid adding latency, overlap planning with
+Cold PR review:
 
 - **In parallel with Cold PR review:** use `delegate` to launch one fresh
   planner from `commit_reorganizer`. Ask it to inspect `<base>..<final>`
-  without edits and propose an atomic, buildable commit sequence or return
-  `already atomic` to skip.
+  without edits, keep any commit sequence the plan already defines, and propose
+  an atomic, buildable commit sequence or return `already atomic` to skip.
 - **After Cold PR review's repair (if any) settles `<final>`:** if
   reorganization is needed, run one implementer (`implementer`) in a
   temporary `jj` workspace (`jj-workspaces`) to apply that split (folding
@@ -164,17 +162,7 @@ adding latency, overlap planning with Cold PR review:
   `jj diff --from <old_final> --to <new_final>` is empty, and update `<final>`
   before step 6.
 
-## 6. Review artifacts
-
-Skip if none are requested. Generate them only under the same condition as
-Cleanup; otherwise defer them and report why.
-
-- **PR description draft:** draft a Markdown PR description via `prose` from
-  `<base>..<final>` and the plan or stated intent, preempting any cold-review
-  `reader-question`s, and write it to a Markdown file in the session scratch
-  directory.
-
-## 7. Report
+## 6. Report
 
 Return this report to the caller (when running standalone, this is your final
 message), omitting empty sections:
@@ -190,17 +178,15 @@ message), omitting empty sections:
 5. **Verification:** lasting tests and one-off checks for each acceptance
    criterion, with commands and results. Name any unverified criterion,
    temporary tests or artifacts removed, and cleanup deferred with the reason.
-6. **Review artifacts:** scratch file path(s) (or why deferred).
-7. **Rebuttals:** each with one-line evidence, so the operator can overrule.
-8. **Unresolved findings**, as a block pasteable into a fresh session: plan
+6. **Rebuttals:** each with one-line evidence, so the operator can overrule.
+7. **Unresolved findings**, as a block pasteable into a fresh session: plan
    path (if any), final and base commit IDs, review level, any blocked decision
    and remaining scope, then per finding its id, severity, location, why
    unresolved, what to do, and evidence.
-9. **Reader questions:** cold-review `reader-question`s, noting any preempted
-   in the PR description draft.
-10. **Maintainer second-look:** unapplied or out-of-scope improvements and
-    `Where next`, omitting empty subsections.
-11. **Follow-up opportunities:** include only incidental out-of-scope issues
+8. **Reader questions:** cold-review `reader-question`s.
+9. **Maintainer second-look:** unapplied or out-of-scope improvements and
+   `Where next`, omitting empty subsections.
+10. **Follow-up opportunities:** include only incidental out-of-scope issues
     reported by implementers or reviewers. Do not search for, investigate, or
     fix them. Write each as a short, quoted, TODO-ready paragraph with what,
     where (`file:line` or symbol), and evidence, returned for the caller to

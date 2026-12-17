@@ -12,9 +12,8 @@ without this transcript.
 
 ## Inputs
 
-Read the approved plan once and extract the review level (from its opening
-"Execute with …" line) and any requested review artifacts (its
-"Review artifacts:" line). Also extract the acceptance criteria, stated
+Read the approved plan once and extract the review level (from its
+"Execute with …" directive). Also extract the acceptance criteria, stated
 priorities, non-goals, approved deferrals, and `Human decisions`, and pass
 them into relevant implementer and quality-gate handoffs. If no level is recorded, choose one per `review-tiers` and state
 it with a one-line reason in your first message.
@@ -45,14 +44,14 @@ work within the plan and its approved deferral bounds.
 
 Record the implementation commit as `<baseline>`. If no independent work was
 committed, skip step 2 and go straight to the report in the `quality-gate` skill
-(step 7).
+(step 6).
 
 ## 2. Quality gate
 
 Load and run the `quality-gate` skill on `<base>..<baseline>`, passing the plan
-path, review level, requested review artifacts, implementer verification
-results, and any blocked scope left unimplemented. Treat its report as an
-intermediate result and continue to step 3.
+path, review level, implementer verification results, and any blocked scope
+left unimplemented. Treat its report as an intermediate result and continue to
+step 3.
 
 ## 3. Park follow-ups
 
@@ -65,5 +64,9 @@ second-look**:
   `Human decision` into a cleanup item).
 - Drop speculative polish.
 
-Always present step 2's report in your final message, appending a brief note
-of what was parked (if anything).
+Always present the final report in your final message, appending a brief note
+of what was parked (if anything). If the host workflow or plan requires an
+end-of-run summary or walkthrough artifact, write it with the `prose` skill
+using the final report (including reader questions and unresolved findings) and,
+when commits were produced, `jj diff --stat --from <base> --to <final commit ID
+from the report>` as source material.
