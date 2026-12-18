@@ -16,6 +16,8 @@ writing HTML, read:
 - `lavish-axi design`: design direction and snippets
 - `lavish-axi playbook <id>` for each matching playbook
 
+Always default to dark mode unless the operator asks for light mode.
+
 Write the artifact in a directory of its own outside the repository (e.g. a
 subdirectory in session scratch), holding only the artifact and its assets:
 Lavish serves sibling files to the browser. Quote paths in shell commands.
