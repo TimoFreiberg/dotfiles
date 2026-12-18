@@ -3,9 +3,11 @@ name: delegate
 description: "Use when asked to delegate to a specific model (e.g. Astra or Opus), seek a council review or discussion, or launch workers from a named group specified by a workflow."
 ---
 
-In Polytoken, use its built-in model groups and job tools. For a batch, set
-`model_override` to `mg:<group>` with the full count in one call. On resume,
-use the original job and concrete model.
+In Polytoken, use its built-in model groups and job tools instead of the
+`delegate` CLI. For a batch, set `model_override` to `mg:<group>` with the
+full count in one call (for `--all`, use the count of distinct model families,
+excluding provider fallbacks). On resume, use the original job and concrete
+model.
 
 In CLI and desktop sessions, identify the parent harness as `claude`,
 `codex` or `agy`. Over SSH use the remote machine’s checkout, config,
@@ -42,12 +44,13 @@ Follow up via the native handle or `delegate resume RUN_ID --prompt-file FILE`.
 Never reselect a group for a follow-up. If context is missing, report that
 before replacing the worker. Don't delegate the same assignment recursively.
 
-For a **council** review or discussion, resolve `council --host HOST --all` so
-every configured family runs in a fresh session (including your own family via a
-native subagent). Give every peer the same independent brief, distilling any
-relevant session context without leaking your preferred answer unless evaluating
-it is the task. Run Round 1 blind in parallel. If there is material disagreement
-or an open-ended discussion, run at most one cross-examination round via the
-native handle and `delegate resume`, quoting the competing positions. You
-facilitate and synthesize: report consensus and preserve unresolved dissent
-rather than voting or averaging disagreements away.
+For a **council** review or discussion, resolve `council --host HOST --all` (or
+in Polytoken, launch `mg:council` via the job tool) so every configured family
+runs in a fresh session (including your own family via a native subagent). Give
+every peer the same independent brief, distilling any relevant session context
+without leaking your preferred answer unless evaluating it is the task. Run
+Round 1 blind in parallel. If there is material disagreement or an open-ended
+discussion, run at most one cross-examination round by resuming each peer,
+quoting the competing positions. You facilitate and synthesize: report consensus
+and preserve unresolved dissent rather than voting or averaging disagreements
+away.
