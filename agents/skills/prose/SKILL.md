@@ -24,8 +24,9 @@ For independent review, launch a fresh worker from `prose_editor` via
 `delegate`. Give only that worker the absolute path to
 [references/editor.md](references/editor.md) as its role instructions.
 Pass both style paths, the draft, reader, purpose, edit scope and evidence.
-For a range, save `jj diff --git -r <range>` and
-`jj log -r <range> -T description` in a scratch file and pass its path.
+For a range, redirect `jj diff --git -r <range>` and
+`jj log -r <range> -T description` directly into a scratch file without printing
+to stdout (or use `quality-gate`'s `qg dump-range`) and pass its path.
 Include any material the editor cannot read directly.
 
 Check the editor's summary and limitations before relying on its findings.

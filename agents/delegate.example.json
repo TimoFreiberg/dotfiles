@@ -8,7 +8,6 @@
   "groups": {
     "docs": ["neon"],
     "prose_editor": ["astra"],
-    "commit_reorganizer": ["terra"],
     "implementer": ["neon"],
     "review_routine": ["astra"],
     "review_thorough": ["astra", "opus", "neon"],

@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""qg: deterministic jj checks, reorg verification, and range dumps for quality-gate.
+
+Subcommands:
+  qg check <base> [<tip>]
+      Verify linear jj history, clean empty @ on <tip>, and zero conflicts;
+      print resolved commit IDs, commit count, and subjects.
+
+  qg verify-reorg <base> <old_tip> [<new_tip>] [--cmd <shell_cmd>]
+      Verify tree equivalence between <old_tip> and <new_tip>, run all `check`
+      invariants (catching un-abandoned side-stacks), and optionally run
+      <shell_cmd> on each commit in <base>..<new_tip> using a disposable
+      `jj new <rev>` working copy.
+
+  qg dump-range <base> [<tip>] --out <file>
+      Write commit descriptions and `jj diff --git` for <base>..<tip> to <file>
+      without printing the diff to stdout.
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import subprocess
+import sys
+
+
+class QGError(Exception):
+    pass
+
+
+def run_jj(args: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
+    proc = subprocess.run(
+        ["jj", "--no-pager", *args],
+        capture_output=True,
+        text=True,
+    )
+    if check and proc.returncode != 0:
+        msg = proc.stderr.strip() or proc.stdout.strip() or f"exit {proc.returncode}"
+        raise QGError(f"jj {' '.join(args)}: {msg}")
+    return proc
+
+
+def resolve_single_commit(rev: str, label: str) -> str:
+    proc = run_jj(["log", "--no-graph", "-r", rev, "-T", 'commit_id ++ "\\n"'])
+    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    if len(lines) != 1:
+        raise QGError(f"{label} ({rev!r}) resolved to {len(lines)} revisions, expected 1")
+    return lines[0]
+
+
+def revset_commits(revset: str, *, reversed_order: bool = False) -> list[str]:
+    args = ["log", "--no-graph", "-r", revset, "-T", 'commit_id ++ "\\n"']
+    if reversed_order:
+        args.insert(2, "--reversed")
+    proc = run_jj(args)
+    return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+
+
+def check_invariants(base_rev: str, tip_rev: str) -> tuple[str, str, list[str]]:
+    base_id = resolve_single_commit(base_rev, "base")
+    tip_id = resolve_single_commit(tip_rev, "tip")
+
+    if not revset_commits(f"{base_id}::{tip_id}"):
+        raise QGError(f"base {base_id[:12]} is not an ancestor of tip {tip_id[:12]}")
+
+    if not revset_commits("@ & empty()"):
+        raise QGError("working copy @ is not empty; commit or clean changes first")
+
+    if not revset_commits(f"@- & {tip_id}"):
+        parent = revset_commits("@-")
+        parent_desc = parent[0][:12] if parent else "none"
+        raise QGError(f"working copy @ is on {parent_desc}, expected parent tip {tip_id[:12]}")
+
+    conflicts = revset_commits(f"({base_id}::@) & conflicts()")
+    if conflicts:
+        short = ", ".join(c[:12] for c in conflicts)
+        raise QGError(f"conflicted revisions in range: {short}")
+
+    heads = revset_commits(f"heads({base_id}:: ~ empty())")
+    if base_id == tip_id:
+        if heads and heads != [base_id]:
+            short = ", ".join(c[:12] for c in heads)
+            raise QGError(f"unexpected non-empty heads after base: {short}")
+    else:
+        if heads != [tip_id]:
+            short = ", ".join(c[:12] for c in heads) or "none"
+            raise QGError(
+                f"expected single linear head {tip_id[:12]} after {base_id[:12]}, "
+                f"found: {short} (abandon dangling side-stacks?)"
+            )
+
+    commits = revset_commits(f"{base_id}..{tip_id}", reversed_order=True)
+    return base_id, tip_id, commits
+
+
+def print_check_summary(base_id: str, tip_id: str, commits: list[str]) -> None:
+    print(f"base: {base_id}")
+    print(f"tip: {tip_id}")
+    print(f"commits: {len(commits)}")
+    if commits:
+        proc = run_jj(
+            [
+                "log",
+                "--no-graph",
+                "--reversed",
+                "-r",
+                f"{base_id}..{tip_id}",
+                "-T",
+                'commit_id.short(12) ++ " " ++ change_id.short(8) ++ " " ++ description.first_line() ++ "\\n"',
+            ]
+        )
+        for line in proc.stdout.splitlines():
+            if line.strip():
+                print(f"  {line}")
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    base_id, tip_id, commits = check_invariants(args.base, args.tip)
+    print_check_summary(base_id, tip_id, commits)
+    return 0
+
+
+def cmd_verify_reorg(args: argparse.Namespace) -> int:
+    old_tip_id = resolve_single_commit(args.old_tip, "old_tip")
+    base_id, new_tip_id, commits = check_invariants(args.base, args.new_tip)
+
+    diff_proc = run_jj(["diff", "--from", old_tip_id, "--to", new_tip_id, "--summary"])
+    if diff_proc.stdout.strip():
+        raise QGError(
+            f"tree mismatch between {old_tip_id[:12]} and {new_tip_id[:12]}:\n"
+            f"{diff_proc.stdout.strip()}"
+        )
+
+    if args.cmd and commits:
+        temp_changes: list[str] = []
+        try:
+            for rev in commits:
+                run_jj(["new", "--quiet", rev])
+                cid = run_jj(["log", "--no-graph", "-r", "@", "-T", "change_id"]).stdout.strip()
+                temp_changes.append(cid)
+                res = subprocess.run(args.cmd, shell=True)
+                if res.returncode != 0:
+                    raise QGError(
+                        f"check command failed (exit {res.returncode}) on commit {rev[:12]}"
+                    )
+        finally:
+            run_jj(["new", "--quiet", new_tip_id], check=False)
+            for temp_change in temp_changes:
+                run_jj(["abandon", "--quiet", temp_change], check=False)
+
+    print_check_summary(base_id, new_tip_id, commits)
+    print(f"tree_equivalent: {old_tip_id[:12]} == {new_tip_id[:12]}")
+    if args.cmd:
+        print(f"per_commit_check: ok ({len(commits)} commits)")
+    return 0
+
+
+def cmd_dump_range(args: argparse.Namespace) -> int:
+    base_id = resolve_single_commit(args.base, "base")
+    tip_id = resolve_single_commit(args.tip, "tip")
+    if not revset_commits(f"{base_id}::{tip_id}"):
+        raise QGError(f"base {base_id[:12]} is not an ancestor of tip {tip_id[:12]}")
+
+    log_proc = run_jj(
+        [
+            "log",
+            "--no-graph",
+            "--reversed",
+            "-r",
+            f"{base_id}..{tip_id}",
+            "-T",
+            'commit_id.short(12) ++ " " ++ change_id.short(8) ++ "\\n" ++ description ++ "\\n---\\n"',
+        ]
+    )
+    diff_proc = run_jj(["diff", "--git", "-r", f"{base_id}..{tip_id}"])
+
+    out_path = Path(args.out).expanduser().resolve()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    content = (
+        f"=== COMMITS ({base_id}..{tip_id}) ===\n"
+        f"{log_proc.stdout}\n"
+        f"=== DIFF ===\n"
+        f"{diff_proc.stdout}"
+    )
+    out_path.write_text(content, encoding="utf-8")
+    print(f"{out_path} ({len(content.encode('utf-8'))} bytes)")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="qg", description="quality-gate jj helper")
+    sub = parser.add_subparsers(dest="subcommand", required=True)
+
+    p_check = sub.add_parser("check", help="verify linear jj history and clean working copy")
+    p_check.add_argument("base", help="base commit ID")
+    p_check.add_argument("tip", nargs="?", default="@-", help="tip revision (default: @-)")
+    p_check.set_defaults(func=cmd_check)
+
+    p_verify = sub.add_parser(
+        "verify-reorg", help="verify tree equivalence and optional per-commit checks"
+    )
+    p_verify.add_argument("base", help="base commit ID")
+    p_verify.add_argument("old_tip", help="pre-reorg tip commit ID")
+    p_verify.add_argument("new_tip", nargs="?", default="@-", help="post-reorg tip (default: @-)")
+    p_verify.add_argument("--cmd", help="shell command to verify each commit in <base>..<new_tip>")
+    p_verify.set_defaults(func=cmd_verify_reorg)
+
+    p_dump = sub.add_parser("dump-range", help="write commit log and git diff to a file")
+    p_dump.add_argument("base", help="base commit ID")
+    p_dump.add_argument("tip", nargs="?", default="@-", help="tip revision (default: @-)")
+    p_dump.add_argument("--out", required=True, help="output file path")
+    p_dump.set_defaults(func=cmd_dump_range)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except QGError as exc:
+        print(f"qg: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

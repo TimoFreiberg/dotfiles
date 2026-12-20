@@ -43,8 +43,7 @@ unauthorized scope changes, and complete and verify any genuinely independent
 work within the plan and its approved deferral bounds.
 
 Record the implementation commit as `<baseline>`. If no independent work was
-committed, skip step 2 and go straight to the report in the `quality-gate` skill
-(step 6).
+committed, skip step 2 and go straight to the `quality-gate` report.
 
 ## 2. Quality gate
 
@@ -55,9 +54,8 @@ step 3.
 
 ## 3. Park follow-ups
 
-When step 2 finishes cleanly (`Outcome: complete`), review its **Follow-up
-opportunities** and any remaining out-of-scope items from **Maintainer
-second-look**:
+When step 2 finishes (`Outcome: complete` or `complete with unresolved findings`),
+review `Things to know` → **Second-look / follow-ups**:
 
 - Park items with a concrete next action and a real reason to revisit via
   `note`'s per-repo cleanup card mode (never turning a blocked decision or

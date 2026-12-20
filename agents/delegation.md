@@ -21,9 +21,8 @@ or Claude Code and Antigravity's `--dangerously-skip-permissions`. Workers
 can read credentials and modify files. A reviewer's no-edit instruction
 isn't an enforced boundary. Use trusted workspaces.
 
-The example assigns independent prose review to `prose_editor`, planning
-a commit split to `commit_reorganizer`, and cross-family council discussions to
-`council`. The `implementer` still applies the split. Pick the first model for
+The example assigns independent prose review to `prose_editor` and
+cross-family council discussions to `council`. Pick the first model for
 each role on each machine. If your local config predates these groups, add them
 and any new target aliases there. Home Manager preserves existing configs. Group
 names and target aliases must be disjoint; `delegate resolve` rejects configs
