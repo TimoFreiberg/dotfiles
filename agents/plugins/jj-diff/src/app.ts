@@ -29,8 +29,28 @@ interface ReviewComment {
   file: string;
   side: "old" | "new";
   line: number;
+  startLine?: number;
   body: string;
   codePreview: string;
+}
+
+interface QuotedSnippet {
+  id: string;
+  file: string;
+  side: "old" | "new";
+  startLine: number;
+  endLine: number;
+  commitId: string;
+  text: string;
+}
+
+interface PendingSelection {
+  file: string;
+  side: "old" | "new";
+  startLine: number;
+  endLine: number;
+  text: string;
+  endRow: HTMLElement;
 }
 
 interface DiffSession {
@@ -82,6 +102,8 @@ let layoutMode: "unified" | "split" = "unified";
 const viewCache = new Map<string, DiffView>();
 const viewedFiles = new Set<string>(); // keyed by `${viewId}:${path}`
 let comments: ReviewComment[] = [];
+let quotes: QuotedSnippet[] = [];
+let pendingSel: PendingSelection | null = null;
 let canMessage = false;
 let canUpdateContext = false;
 let contextAttached = false;
@@ -148,13 +170,81 @@ function observeTopChrome() {
   syncStickyOffsets();
 }
 
+function formatLineSpan(startLine: number | undefined, line: number): string {
+  return startLine && startLine !== line ? `L${startLine}–L${line}` : `L${line}`;
+}
+
+function buildQuoteBlock(q: QuotedSnippet, repoName: string, range: string) {
+  const span = formatLineSpan(q.startLine, q.endLine);
+  const revLabel = q.commitId ? `commit ${q.commitId.slice(0, 12)}` : `range ${range}`;
+  return {
+    type: "text" as const,
+    text: `Quoted from ${q.file} (${q.side} ${span}, ${revLabel}) in ${repoName}:\n\`\`\`\n${q.text}\n\`\`\``,
+    _meta: {
+      "com.google.antigravity/ui": {
+        label: `Quote ${q.file.split("/").pop()}:${span}`,
+      },
+    },
+  };
+}
+
+function buildCommentBlock(c: ReviewComment, repoName: string, range: string) {
+  const span = formatLineSpan(c.startLine, c.line);
+  const revLabel = c.commitId ? `commit ${c.commitId.slice(0, 12)}` : `range ${range}`;
+  return {
+    type: "text" as const,
+    text: `Review comment on ${c.file} (${c.side} ${span}, ${revLabel}) in ${repoName}:\n${c.codePreview ? `> ${c.codePreview.replace(/\n/g, "\n> ")}\n\n` : ""}${c.body}`,
+    _meta: {
+      "com.google.antigravity/ui": {
+        label: `${c.file.split("/").pop()}:${span}`,
+      },
+    },
+  };
+}
+
+function syncQuotesAndCommentsContext(includeComments: boolean) {
+  if (!canUpdateContext || !session) return Promise.resolve();
+  const origSessionGen = sessionGen;
+  const origDraftGen = draftGen;
+  const origSession = session;
+  const qSnap = [...quotes];
+  const cSnap = includeComments ? [...comments] : [];
+  contextChain = contextChain.then(async () => {
+    if (origSessionGen !== sessionGen || origDraftGen !== draftGen) return;
+    try {
+      const blocks = [
+        ...qSnap.map((q) => buildQuoteBlock(q, origSession.repoName, origSession.range)),
+        ...cSnap.map((c) => buildCommentBlock(c, origSession.repoName, origSession.range)),
+      ];
+      await app.updateModelContext({ content: blocks });
+      if (origSessionGen === sessionGen && origDraftGen === draftGen) {
+        contextAttached = includeComments && cSnap.length > 0;
+      }
+    } catch (err: any) {
+      if (origSessionGen === sessionGen) {
+        contextAttached = false;
+        reviewError = `Attach failed: ${String(err?.message || err)}`;
+      }
+    }
+    if (origSessionGen === sessionGen) renderReviewBar();
+  });
+  return contextChain;
+}
+
 function clearHostContextIfAttached() {
-  if (!contextAttached && !canUpdateContext) return Promise.resolve();
+  if (!contextAttached && quotes.length === 0) return Promise.resolve();
   contextAttached = false;
   if (!canUpdateContext) return Promise.resolve();
+  const origSessionGen = sessionGen;
+  const origSession = session;
+  const qSnap = [...quotes];
   contextChain = contextChain.then(async () => {
     try {
-      await app.updateModelContext({ content: [] });
+      const blocks =
+        origSessionGen === sessionGen && origSession
+          ? qSnap.map((q) => buildQuoteBlock(q, origSession.repoName, origSession.range))
+          : [];
+      await app.updateModelContext({ content: blocks });
     } catch {
       // Best-effort clear
     }
@@ -346,6 +436,8 @@ async function acceptSession(next: DiffSession | undefined, expectedGen?: number
   viewCache.clear();
   viewedFiles.clear();
   comments = [];
+  quotes = [];
+  hideSelectionPopover();
   reviewError = "";
 
   // Load persisted drafts via app-only tool (keeps show_jj_diff payload small)
@@ -370,34 +462,53 @@ async function acceptSession(next: DiffSession | undefined, expectedGen?: number
 function renderReviewBar() {
   const bar = document.getElementById("review-bar");
   if (!bar) return;
-  if (comments.length === 0 && !reviewError) {
+  if (comments.length === 0 && quotes.length === 0 && !reviewError) {
     bar.classList.add("hidden");
     syncStickyOffsets();
     return;
   }
   bar.classList.remove("hidden");
 
-  const attachBtn = canUpdateContext
-    ? `<button type="button" id="btn-attach-ctx" class="btn"${inFlightSend ? " disabled" : ""}>${contextAttached ? "Attached to next message ✓" : "Attach to next message"}</button>`
-    : "";
-  const sendBtn = canMessage
-    ? `<button type="button" id="btn-send-review" class="btn btn-primary"${inFlightSend ? " disabled" : ""}>${inFlightSend ? "Sending..." : `Send review (${comments.length})`}</button>`
-    : "";
+  const summaryParts: string[] = [];
+  if (comments.length > 0) {
+    summaryParts.push(`${comments.length} ${comments.length === 1 ? "comment" : "comments"}`);
+  }
+  if (quotes.length > 0) {
+    summaryParts.push(`${quotes.length} ${quotes.length === 1 ? "quote" : "quotes"} attached`);
+  }
+
+  const attachBtn =
+    canUpdateContext && comments.length > 0
+      ? `<button type="button" id="btn-attach-ctx" class="btn"${inFlightSend ? " disabled" : ""}>${contextAttached ? "Attached to next message ✓" : "Attach to next message"}</button>`
+      : "";
+  const sendBtn =
+    canMessage && comments.length > 0
+      ? `<button type="button" id="btn-send-review" class="btn btn-primary"${inFlightSend ? " disabled" : ""}>${inFlightSend ? "Sending..." : `Send review (${comments.length})`}</button>`
+      : "";
 
   bar.innerHTML = `
     <div class="review-bar-inner">
       <div class="review-left">
-        <span class="review-count">${comments.length} ${comments.length === 1 ? "comment" : "comments"} drafted</span>
+        <span class="review-count">${esc(summaryParts.join(" · "))}</span>
         ${reviewError ? `<span class="review-err">${esc(reviewError)}</span>` : ""}
       </div>
       <div class="review-actions">
-        ${comments.length > 0 ? `<button type="button" id="btn-clear-comments" class="btn"${inFlightSend ? " disabled" : ""}>Clear</button>` : ""}
-        ${comments.length > 0 ? attachBtn : ""}
-        ${comments.length > 0 ? sendBtn : ""}
+        ${quotes.length > 0 ? `<button type="button" id="btn-clear-quotes" class="btn"${inFlightSend ? " disabled" : ""}>Clear quotes</button>` : ""}
+        ${comments.length > 0 ? `<button type="button" id="btn-clear-comments" class="btn"${inFlightSend ? " disabled" : ""}>Clear comments</button>` : ""}
+        ${attachBtn}
+        ${sendBtn}
       </div>
     </div>`;
 
   syncStickyOffsets();
+
+  document.getElementById("btn-clear-quotes")?.addEventListener("click", async () => {
+    quotes = [];
+    draftGen++;
+    reviewError = "";
+    await syncQuotesAndCommentsContext(contextAttached);
+    renderReviewBar();
+  });
 
   document.getElementById("btn-clear-comments")?.addEventListener("click", async () => {
     comments = [];
@@ -411,43 +522,8 @@ function renderReviewBar() {
 
   document.getElementById("btn-attach-ctx")?.addEventListener("click", async () => {
     if (!canUpdateContext || !session || inFlightSend) return;
-    const origSessionGen = sessionGen;
-    const origDraftGen = draftGen;
-    const origSession = session;
-    const snapshot = [...comments];
     reviewError = "";
-    contextChain = contextChain.then(async () => {
-      if (origSessionGen !== sessionGen || origDraftGen !== draftGen) return;
-      try {
-        const blocks = snapshot.map((c) => {
-          const revLabel = c.commitId ? `commit ${c.commitId.slice(0, 12)}` : `range ${origSession.range}`;
-          return {
-            type: "text" as const,
-            text: `Review comment on ${c.file} (${c.side} line ${c.line}, ${revLabel}) in ${origSession.repoName}:\n${c.codePreview ? `> ${c.codePreview}\n\n` : ""}${c.body}`,
-            _meta: {
-              "com.google.antigravity/ui": {
-                label: `${c.file.split("/").pop()}:${c.line}`,
-              },
-            },
-          };
-        });
-        await app.updateModelContext({ content: blocks });
-        if (origSessionGen === sessionGen && origDraftGen === draftGen) {
-          contextAttached = true;
-        } else {
-          // Drafts or session changed while attaching; clear stale host context
-          await app.updateModelContext({ content: [] }).catch(() => {});
-          contextAttached = false;
-        }
-      } catch (err: any) {
-        if (origSessionGen === sessionGen) {
-          contextAttached = false;
-          reviewError = `Attach failed: ${String(err?.message || err)}`;
-        }
-      }
-      if (origSessionGen === sessionGen) renderReviewBar();
-    });
-    await contextChain;
+    await syncQuotesAndCommentsContext(true);
   });
 
   document.getElementById("btn-send-review")?.addEventListener("click", async () => {
@@ -462,9 +538,10 @@ function renderReviewBar() {
     const sentIds = new Set(snapshot.map((c) => c.id));
     const formatted = snapshot
       .map((c) => {
+        const span = formatLineSpan(c.startLine, c.line);
         const revLabel = c.commitId ? `commit \`${c.commitId.slice(0, 12)}\`` : `range \`${origSession.range}\``;
-        return `- **\`${c.file}\`** (${c.side} L${c.line}, ${revLabel}): ${c.body}${
-          c.codePreview ? `\n  > \`${c.codePreview.trim()}\`` : ""
+        return `- **\`${c.file}\`** (${c.side} ${span}, ${revLabel}): ${c.body}${
+          c.codePreview ? `\n  > \`${c.codePreview.trim().split("\n")[0]}\`` : ""
         }`;
       })
       .join("\n");
@@ -507,7 +584,7 @@ function buildCommentGroupRowHtml(group: ReviewComment[]): string {
       (c) => `
       <div class="comment-card" data-comment-id="${esc(c.id)}">
         <div class="comment-meta">
-          <span class="mono">${esc(c.file)}:${c.line} <span class="muted">(${c.side})</span></span>
+          <span class="mono">${esc(c.file)}:${formatLineSpan(c.startLine, c.line)} <span class="muted">(${c.side})</span></span>
           <button type="button" class="btn-link delete-comment" data-comment-id="${esc(c.id)}">Delete</button>
         </div>
         <div class="comment-body">${esc(c.body)}</div>
@@ -537,20 +614,29 @@ function syncInlineComments() {
   }
 }
 
-function openCommentComposer(targetRow: HTMLElement, file: string, side: "old" | "new", line: number) {
+function openCommentComposer(
+  targetRow: HTMLElement,
+  file: string,
+  side: "old" | "new",
+  line: number,
+  startLine?: number,
+  selectedPreview?: string
+) {
   document.querySelectorAll("tr.composer-row").forEach((el) => el.remove());
   const isSplit = Boolean(targetRow.closest("table.diff-split"));
   const codeCell = isSplit
     ? targetRow.querySelector(side === "old" ? "td.split-left" : "td.split-right")
     : targetRow.querySelector("td.code");
-  const codePreview = (codeCell?.textContent || "").slice(0, 140);
+  const codePreview = (selectedPreview ?? codeCell?.textContent ?? "").slice(0, 600);
+  const spanLabel = formatLineSpan(startLine, line);
 
   targetRow.insertAdjacentHTML(
     "afterend",
     `<tr class="composer-row">
       <td colspan="4">
         <div class="composer-card">
-          <div class="composer-header mono">Comment on ${esc(file)}:${line} (${side})</div>
+          <div class="composer-header mono">Comment on ${esc(file)}:${spanLabel} (${side})</div>
+          ${selectedPreview ? `<pre class="composer-quote">${esc(codePreview)}</pre>` : ""}
           <textarea class="composer-input" rows="3" placeholder="Write review note... (Cmd/Ctrl+Enter to save)"></textarea>
           <div class="composer-actions">
             <button type="button" class="btn composer-cancel">Cancel</button>
@@ -581,6 +667,7 @@ function openCommentComposer(targetRow: HTMLElement, file: string, side: "old" |
         c.file === file &&
         c.side === side &&
         c.line === line &&
+        c.startLine === startLine &&
         c.body === body
     );
     if (isDup) {
@@ -595,6 +682,7 @@ function openCommentComposer(targetRow: HTMLElement, file: string, side: "old" |
       file,
       side,
       line,
+      ...(startLine && startLine !== line ? { startLine } : {}),
       body,
       codePreview,
     });
@@ -958,6 +1046,166 @@ document.addEventListener("change", (e) => {
     a.classList.toggle("is-viewed", target.checked);
   });
 });
+
+function getSelectionPopover(): HTMLElement {
+  let el = document.getElementById("sel-popover");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "sel-popover";
+    el.className = "sel-popover hidden";
+    el.innerHTML = `
+      <button type="button" id="sel-quote-btn" class="sel-btn">Quote</button>
+      <button type="button" id="sel-comment-btn" class="sel-btn sel-btn-primary">Comment</button>`;
+    document.body.appendChild(el);
+
+    // Prevent mousedown from collapsing the text selection before click fires
+    el.addEventListener("mousedown", (e) => e.preventDefault());
+
+    el.querySelector("#sel-quote-btn")?.addEventListener("click", async () => {
+      const selInfo = pendingSel;
+      hideSelectionPopover();
+      window.getSelection()?.removeAllRanges();
+      if (!selInfo || !session || !canUpdateContext) return;
+      const currentCommit =
+        activeViewId === "all"
+          ? ""
+          : session.commits.find((c) => `c-${c.shortCommit}` === activeViewId)?.fullCommit || "";
+      quotes.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        file: selInfo.file,
+        side: selInfo.side,
+        startLine: selInfo.startLine,
+        endLine: selInfo.endLine,
+        commitId: currentCommit,
+        text: selInfo.text,
+      });
+      draftGen++;
+      await syncQuotesAndCommentsContext(contextAttached);
+      const span = formatLineSpan(selInfo.startLine, selInfo.endLine);
+      showToast(`Quoted ${selInfo.file.split("/").pop()}:${span} to next message`);
+    });
+
+    el.querySelector("#sel-comment-btn")?.addEventListener("click", () => {
+      const selInfo = pendingSel;
+      hideSelectionPopover();
+      window.getSelection()?.removeAllRanges();
+      if (!selInfo) return;
+      openCommentComposer(
+        selInfo.endRow,
+        selInfo.file,
+        selInfo.side,
+        selInfo.endLine,
+        selInfo.startLine,
+        selInfo.text
+      );
+    });
+  }
+  return el;
+}
+
+function hideSelectionPopover() {
+  pendingSel = null;
+  document.getElementById("sel-popover")?.classList.add("hidden");
+}
+
+function closestElement(node: Node | null): HTMLElement | null {
+  if (!node) return null;
+  return node.nodeType === Node.ELEMENT_NODE ? (node as HTMLElement) : node.parentElement;
+}
+
+function resolveDiffSelection(): { info: PendingSelection; rect: DOMRect } | null {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+  const text = sel.toString().trim();
+  if (!text) return null;
+
+  const range = sel.getRangeAt(0);
+  const startEl = closestElement(range.startContainer);
+  const endEl = closestElement(range.endContainer);
+  if (!startEl || !endEl) return null;
+  if (startEl.closest(".composer-card, .comment-card, input, textarea")) return null;
+
+  const startRow = startEl.closest("tr.diff-line") as HTMLElement | null;
+  const endRow = endEl.closest("tr.diff-line") as HTMLElement | null;
+  if (!startRow || !endRow) return null;
+  const file = startRow.dataset.file || "";
+  if (!file || file !== endRow.dataset.file) return null;
+
+  const isSplit = Boolean(startRow.closest("table.diff-split"));
+  let side: "old" | "new" = "new";
+  if (isSplit) {
+    side = startEl.closest("td.split-left") ? "old" : "new";
+  } else {
+    side = startRow.dataset.new ? "new" : "old";
+  }
+
+  const lineFromRow = (row: HTMLElement, preferred: "old" | "new"): number => {
+    const p = preferred === "old" ? row.dataset.old : row.dataset.new;
+    const fb = preferred === "old" ? row.dataset.new : row.dataset.old;
+    return Number(p || fb || 0);
+  };
+  const l1 = lineFromRow(startRow, side);
+  const l2 = lineFromRow(endRow, side);
+  if (!l1 && !l2) return null;
+  const startLine = Math.min(l1 || l2, l2 || l1);
+  const endLine = Math.max(l1 || l2, l2 || l1);
+
+  const rect = range.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) return null;
+
+  return {
+    info: {
+      file,
+      side,
+      startLine,
+      endLine,
+      text: text.slice(0, 2000),
+      endRow,
+    },
+    rect,
+  };
+}
+
+function updateSelectionPopover() {
+  const resolved = resolveDiffSelection();
+  if (!resolved) {
+    hideSelectionPopover();
+    return;
+  }
+  pendingSel = resolved.info;
+  const pop = getSelectionPopover();
+  const quoteBtn = pop.querySelector("#sel-quote-btn") as HTMLElement | null;
+  if (quoteBtn) quoteBtn.classList.toggle("hidden", !canUpdateContext);
+
+  pop.classList.remove("hidden");
+  const popW = pop.offsetWidth || 130;
+  const popH = pop.offsetHeight || 30;
+  const top = Math.max(8, resolved.rect.top - popH - 8);
+  const centerX = resolved.rect.left + resolved.rect.width / 2 - popW / 2;
+  const left = Math.max(8, Math.min(window.innerWidth - popW - 8, centerX));
+  pop.style.top = `${top}px`;
+  pop.style.left = `${left}px`;
+}
+
+document.addEventListener("mouseup", () => {
+  requestAnimationFrame(updateSelectionPopover);
+});
+
+document.addEventListener("keyup", (e) => {
+  if (e.key === "Escape") {
+    hideSelectionPopover();
+    return;
+  }
+  if (e.shiftKey) requestAnimationFrame(updateSelectionPopover);
+});
+
+document.addEventListener("mousedown", (e) => {
+  if (!(e.target as HTMLElement)?.closest("#sel-popover")) {
+    hideSelectionPopover();
+  }
+});
+
+window.addEventListener("scroll", hideSelectionPopover, { passive: true });
 
 document.addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || e.isComposing) return;

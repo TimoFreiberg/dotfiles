@@ -659,6 +659,50 @@ tr.diff-line:hover .add-cmt { display: inline-block; }
   opacity: 1;
   transform: translateY(0);
 }
+
+.sel-popover {
+  position: fixed;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: var(--bg-sec);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+}
+.sel-btn {
+  border: none;
+  background: transparent;
+  color: var(--fg);
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.sel-btn:hover { background: var(--bg-ter); }
+.sel-btn-primary {
+  background: var(--accent);
+  color: #fff;
+}
+.sel-btn-primary:hover { filter: brightness(1.08); background: var(--accent); }
+
+.composer-quote {
+  margin: 0 0 6px;
+  padding: 5px 8px;
+  background: var(--bg);
+  border: 1px solid var(--border-sub);
+  border-radius: 5px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--fg-muted);
+  max-height: 96px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
 `;
 
 const html = `<!DOCTYPE html>

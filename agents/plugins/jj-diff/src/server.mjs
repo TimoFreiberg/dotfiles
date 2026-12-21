@@ -272,6 +272,7 @@ const DraftCommentSchema = z.object({
   file: z.string(),
   side: z.enum(["old", "new"]),
   line: z.number(),
+  startLine: z.number().optional(),
   body: z.string(),
   codePreview: z.string(),
 });
