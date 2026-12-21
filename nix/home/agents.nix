@@ -19,11 +19,13 @@
     # Import the whole root so sibling links resolve through the store.
     skills = root: lib.filterAttrs (name: _: builtins.pathExists (root + "/${name}/SKILL.md"))
       (lib.mapAttrs (name: _: "${root}/${name}") (builtins.readDir root));
-    shared = builtins.removeAttrs (skills ../../.agents/skills // skills ../../agents/skills) [ "polytoken-logs" ];
-    installSkills = dir: lib.mapAttrs' (name: source:
-      lib.nameValuePair "${dir}/${name}" { inherit source; }
-    ) shared;
-  in installSkills ".agents/skills" // installSkills ".claude/skills" // {
+    allSkills = skills ../../.agents/skills // skills ../../agents/skills;
+    installSkills = dir: exclude:
+      lib.mapAttrs' (name: source:
+        lib.nameValuePair "${dir}/${name}" { inherit source; }
+      ) (builtins.removeAttrs allSkills exclude);
+  in installSkills ".agents/skills" [ "polytoken-logs" "lavish" ]
+  // installSkills ".claude/skills" [ "polytoken-logs" ] // {
     ".gemini/config/hooks.json".text = builtins.toJSON {
       load-local-agent-context = {
         SessionStart = [
