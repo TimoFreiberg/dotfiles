@@ -35,7 +35,11 @@ template allows it). Ensure the plan contains:
 
 Plan the simplest correct design that serves the task's goals, including the
 operator's stated ambition, operational constraints, and cheap human
-verification. Prefer changes whose correctness a human can establish easily,
+verification. Focus the plan on the contract—public interfaces, data/format
+boundaries, invariants, acceptance criteria, non-goals, approved deferrals, and
+`Human decisions`—and avoid prescribing internal helper names or
+function-by-function choreography unless a concrete constraint requires it.
+Prefer changes whose correctness a human can establish easily,
 which does not mean minimizing diff size. Complexity must earn its place
 through a requirement, a concrete risk, or a simplification. Prefer what the
 codebase and its dependencies already provide. Respect real trust boundaries

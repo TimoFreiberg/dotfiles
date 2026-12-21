@@ -14,7 +14,7 @@ Choose the review level per `review-tiers` (if omitted, choose one and state a o
 | Tier | Round 1 | Max rounds | Cold PR | Prose |
 |---|---|---|---|---|
 | `routine` | 1 combined (`review_routine`: `correctness.md` + `maintainer.md`) | 2 | Skip | Writer (`docs`) |
-| `thorough` | 2 Correctness (`review_thorough --count 2`) + 1 Maintainer (`review_maintainer`) | 4 | If `<latest> != <baseline>` | Writer + Editor (`prose_editor`) |
+| `thorough` | 2 Correctness (`review_thorough --count 2`) + 1 Maintainer (`review_maintainer`) | 4 | Always | Writer + Editor (`prose_editor`) |
 | `critical` | All Correctness (`review_critical --all`) + 1 Maintainer (`review_maintainer`) | 4 | Always | Writer + Editor (`prose_editor`) |
 
 ## Inputs & Helper Script
@@ -27,8 +27,8 @@ Choose the review level per `review-tiers` (if omitted, choose one and state a o
 ## 1. Review & Repair
 
 Dispatch Round 1 in parallel per the Tier Matrix, enforcing per-role input boundaries:
-- **Correctness** (`references/correctness.md`): receives plan path (or stated intent), blocked scope, and `<base>..<baseline>`.
-- **Maintainer & leanness** (`references/maintainer.md`): receives repo access, `<base>..<baseline>`, blocked scope, and **only** `Human decisions` (never the full plan or plan path). On `routine`, the single combined worker receives both briefs plus the plan/intent. Surface notable `Where next` notes or `Human decisions` challenges in a visible message as soon as Maintainer finishes.
+- **Correctness** (`references/correctness.md`): receives `<base>..<baseline>`, blocked scope, and the **plan's contract** (acceptance criteria, invariants, non-goals, approved deferrals, and `Human decisions`—or stated intent when no plan exists), **not** the full plan path or internal implementation details, so reviewers verify behavior rather than anchoring to the implementation sketch.
+- **Maintainer & leanness** (`references/maintainer.md`): receives repo access, `<base>..<baseline>`, blocked scope, and **only** `Human decisions` (never the full plan or plan path). On `routine`, the single combined worker receives both briefs plus the plan's contract (or stated intent). Surface notable `Where next` notes or `Human decisions` challenges in a visible message as soon as Maintainer finishes.
 
 **Repair & Verify loop** (keep repair commits separate on top of `<baseline>`; do **not** squash mid-flight):
 - **Round 1 repair:** if Round 1 returns any accepted actionable findings—including Round 1 `medium`/leanness improvements that fit scope without contradicting `Human decisions`—dispatch one `implementer` with the plan (or intent) and all in-scope findings. Hold findings to the plan/intent: reject unrequested scope unless it fixes a real defect; escalate to the operator if removing an approved safeguard/feature would change scope or operational contract.
@@ -43,7 +43,7 @@ Skip if the plan designates no temporary tests/artifacts, or if open `critical`/
 
 ## 3. Cold PR
 
-Run per the Tier Matrix (`critical` always; `thorough` when `<latest> != <baseline>`; skip on `routine` and 0-repair `thorough`).
+Run per the Tier Matrix (`thorough` and `critical` always; skip on `routine`).
 
 Dispatch one fresh reviewer from the tier's review group with `references/cold-pr.md`, `<base>..<latest>`, and any blocked scope (**no plan, no prior review context**). Deduplicate `defect`s against existing unresolved findings. If any `critical` or `high` `defect` remains:
 1. Run **one** `implementer` repair pass covering all Cold PR `defect`s (held to the plan/intent as in Step 1).
