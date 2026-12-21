@@ -1,0 +1,455 @@
+#!/usr/bin/env python3
+"""Periodic disk cleanup script for macOS and Linux.
+
+Designed to be run both manually (`disk-cleanup [--dry-run]`) and on a weekly
+launchd/systemd timer. Safe, idempotent, and portable across macOS and Linux.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+SRC_DIR = HOME / "src"
+DOWNLOADS_DIR = HOME / "Downloads"
+HARNESS_NAMES = ("claude", "agy", "codex", "polytoken")
+
+NOW = time.time()
+DAY_SECS = 86400
+WEEK_SECS = 7 * DAY_SECS
+
+
+def log(msg: str) -> None:
+    print(msg, flush=True)
+
+
+def run_cmd(cmd: list[str], *, dry_run: bool, check: bool = False) -> subprocess.CompletedProcess[str] | None:
+    cmd_str = " ".join(cmd)
+    if dry_run:
+        log(f"  [dry-run] {cmd_str}")
+        return None
+    log(f"  $ {cmd_str}")
+    return subprocess.run(cmd, text=True, check=check)
+
+
+def rm_path(path: Path, *, dry_run: bool) -> None:
+    if dry_run:
+        log(f"  [dry-run] rm -rf {path}")
+        return
+    if path.is_symlink() or path.is_file():
+        path.unlink(missing_ok=True)
+    elif path.is_dir():
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def disk_avail_bytes(path: Path = HOME) -> int:
+    return shutil.disk_usage(path).free
+
+
+def fmt_bytes(n: int) -> str:
+    sign = "-" if n < 0 else ""
+    v = float(abs(n))
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if v < 1024.0 or unit == "TiB":
+            return f"{sign}{v:.2f} {unit}"
+        v /= 1024.0
+    return f"{sign}{v:.2f} TiB"
+
+
+def clean_nix(*, dry_run: bool) -> None:
+    log("\n[1/12] Nix garbage collection (>7d)")
+    if not shutil.which("nix-collect-garbage"):
+        log("  skipped (nix-collect-garbage not found)")
+        return
+    run_cmd(["nix-collect-garbage", "--delete-older-than", "7d"], dry_run=dry_run)
+
+
+def clean_trash(*, dry_run: bool) -> None:
+    log("\n[2/12] Empty Trash")
+    if platform.system() == "Darwin":
+        trash_dirs = [HOME / ".Trash"]
+    else:
+        trash_dirs = [
+            HOME / ".local/share/Trash/files",
+            HOME / ".local/share/Trash/info",
+        ]
+    removed = 0
+    for tdir in trash_dirs:
+        if not tdir.is_dir():
+            continue
+        try:
+            entries = list(tdir.iterdir())
+        except PermissionError:
+            log(f"  skipped {tdir} (permission denied)")
+            continue
+        for entry in entries:
+            rm_path(entry, dry_run=dry_run)
+            removed += 1
+    log(f"  removed {removed} item(s)")
+
+
+def clean_brew(*, dry_run: bool) -> None:
+    log("\n[3/12] Homebrew cleanup")
+    if not shutil.which("brew"):
+        log("  skipped (brew not found)")
+        return
+    cmd = ["brew", "cleanup", "--prune=7"]
+    if dry_run:
+        cmd.append("-n")
+        subprocess.run(cmd, text=True)
+    else:
+        run_cmd(cmd, dry_run=False)
+
+
+def clean_uv(*, dry_run: bool) -> None:
+    log("\n[4/12] uv cache clean")
+    if not shutil.which("uv"):
+        log("  skipped (uv not found)")
+        return
+    run_cmd(["uv", "cache", "clean"], dry_run=dry_run)
+
+
+def clean_playwright(*, dry_run: bool) -> None:
+    log("\n[5/12] Playwright cache (entries older than 7d)")
+    if platform.system() == "Darwin":
+        cache_dir = HOME / "Library/Caches/ms-playwright"
+    else:
+        cache_dir = HOME / ".cache/ms-playwright"
+    if not cache_dir.is_dir():
+        log("  skipped (cache dir not found)")
+        return
+    removed = 0
+    for entry in sorted(cache_dir.iterdir()):
+        if entry.name.startswith("."):
+            continue
+        try:
+            age = NOW - entry.stat().st_mtime
+        except OSError:
+            continue
+        if age > WEEK_SECS:
+            log(f"  removing stale browser cache: {entry.name} ({age / DAY_SECS:.1f}d old)")
+            rm_path(entry, dry_run=dry_run)
+            removed += 1
+    if removed == 0:
+        log("  no entries older than 7d")
+
+
+def clean_downloads_dmg(*, dry_run: bool) -> None:
+    log("\n[6/12] .dmg files in ~/Downloads")
+    if not DOWNLOADS_DIR.is_dir():
+        log("  skipped (~/Downloads not found)")
+        return
+    removed = 0
+    for entry in sorted(DOWNLOADS_DIR.iterdir()):
+        if entry.is_file() and entry.suffix.lower() == ".dmg":
+            log(f"  removing {entry.name}")
+            rm_path(entry, dry_run=dry_run)
+            removed += 1
+    if removed == 0:
+        log("  no .dmg files found")
+
+
+def _prune_version_dir(versions_dir: Path, keep: set[Path], *, label: str, dry_run: bool) -> None:
+    if not versions_dir.is_dir():
+        return
+    entries = [e for e in versions_dir.iterdir() if not e.name.startswith(".")]
+    if len(entries) <= 1:
+        return
+    resolved_keep = {p.resolve() for p in keep if p.exists()}
+    # Always keep the newest entry by mtime as a fallback if no active symlink matched.
+    newest = max(entries, key=lambda p: p.stat().st_mtime)
+    resolved_keep.add(newest.resolve())
+    for entry in sorted(entries):
+        if entry.resolve() in resolved_keep:
+            continue
+        log(f"  removing old {label} version: {entry}")
+        rm_path(entry, dry_run=dry_run)
+
+
+def clean_agent_versions(*, dry_run: bool) -> None:
+    log("\n[7/12] Old claude / codex / agy versions")
+
+    # Claude CLI (~/.local/share/claude/versions/*)
+    claude_keep: set[Path] = set()
+    claude_bin = HOME / ".local/bin/claude"
+    if claude_bin.exists():
+        claude_keep.add(claude_bin.resolve())
+    _prune_version_dir(
+        HOME / ".local/share/claude/versions",
+        claude_keep,
+        label="claude-cli",
+        dry_run=dry_run,
+    )
+
+    # Claude Desktop embedded claude-code versions (macOS)
+    if platform.system() == "Darwin":
+        for sub in ("claude-code", "claude-code-vm"):
+            _prune_version_dir(
+                HOME / "Library/Application Support/Claude" / sub,
+                set(),
+                label=f"claude-desktop/{sub}",
+                dry_run=dry_run,
+            )
+
+    # Codex standalone releases (~/.codex/packages/standalone/releases/*)
+    codex_keep: set[Path] = set()
+    codex_current = HOME / ".codex/packages/standalone/current"
+    if codex_current.exists():
+        codex_keep.add(codex_current.resolve())
+    _prune_version_dir(
+        HOME / ".codex/packages/standalone/releases",
+        codex_keep,
+        label="codex",
+        dry_run=dry_run,
+    )
+
+    # Agy (future-proof if versioned dirs appear)
+    agy_keep: set[Path] = set()
+    agy_bin = HOME / ".local/bin/agy"
+    if agy_bin.exists():
+        agy_keep.add(agy_bin.resolve())
+    for candidate in (
+        HOME / ".local/share/agy/versions",
+        HOME / ".local/share/antigravity/versions",
+    ):
+        _prune_version_dir(candidate, agy_keep, label="agy", dry_run=dry_run)
+
+
+def clean_go_cache(*, dry_run: bool) -> None:
+    log("\n[8/12] go clean -cache")
+    if not shutil.which("go"):
+        log("  skipped (go not found)")
+        return
+    run_cmd(["go", "clean", "-cache"], dry_run=dry_run)
+
+
+def clean_pnpm_store(*, dry_run: bool) -> None:
+    log("\n[9/12] pnpm store prune")
+    if not shutil.which("pnpm"):
+        log("  skipped (pnpm not found)")
+        return
+    run_cmd(["pnpm", "store", "prune"], dry_run=dry_run)
+
+
+def get_running_harness_contexts() -> tuple[set[Path], list[str]]:
+    """Return (cwds, cmdlines) of running claude/agy/codex/polytoken processes."""
+    cwds: set[Path] = set()
+    cmdlines: list[str] = []
+    pids: list[str] = []
+    my_pid = str(os.getpid())
+
+    try:
+        res = subprocess.run(
+            ["ps", "-eo", "pid=,comm=,args="],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return cwds, cmdlines
+
+    for line in res.stdout.splitlines():
+        parts = line.strip().split(None, 2)
+        if len(parts) < 2:
+            continue
+        pid, comm = parts[0], parts[1]
+        args = parts[2] if len(parts) > 2 else comm
+        if pid == my_pid:
+            continue
+        comm_base = os.path.basename(comm).lower()
+        args_lower = args.lower()
+        if any(h == comm_base or f"/{h}" in args_lower or f" {h}" in args_lower for h in HARNESS_NAMES):
+            pids.append(pid)
+            cmdlines.append(args)
+
+    if not pids:
+        return cwds, cmdlines
+
+    if platform.system() == "Darwin":
+        try:
+            lsof_res = subprocess.run(
+                ["lsof", "-a", "-d", "cwd", "-Fn", "-p", ",".join(pids)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            for line in lsof_res.stdout.splitlines():
+                if line.startswith("n/"):
+                    cwds.add(Path(line[1:]).resolve())
+        except OSError:
+            pass
+    else:
+        for pid in pids:
+            try:
+                cwds.add(Path(f"/proc/{pid}/cwd").resolve())
+            except OSError:
+                pass
+
+    return cwds, cmdlines
+
+
+def is_harness_near(path: Path, repo_root: Path, cwds: set[Path], cmdlines: list[str]) -> bool:
+    """True if a running harness is in `path`, in `repo_root`, or references `path`."""
+    resolved_ws = path.resolve()
+    resolved_repo = repo_root.resolve()
+    for cwd in cwds:
+        if cwd == resolved_ws or resolved_ws in cwd.parents:
+            return True
+        if cwd == resolved_repo:
+            return True
+    ws_str = str(resolved_ws)
+    ws_name = resolved_ws.name
+    for cmd in cmdlines:
+        if ws_str in cmd or (len(ws_name) >= 4 and ws_name in cmd and resolved_repo.name in cmd):
+            return True
+    return False
+
+
+def last_touched_time(ws_path: Path) -> float:
+    """Approximate latest modification time inside a workspace (skipping build dirs)."""
+    latest = ws_path.stat().st_mtime
+    skip = {".git", ".jj", "target", "node_modules", "buck-out"}
+    for root, dirs, files in os.walk(ws_path):
+        dirs[:] = [d for d in dirs if d not in skip]
+        # Limit depth to 3 levels so scanning stays fast.
+        rel_depth = len(Path(root).relative_to(ws_path).parts)
+        if rel_depth >= 3:
+            dirs[:] = []
+        for name in files:
+            try:
+                m = (Path(root) / name).lstat().st_mtime
+                if m > latest:
+                    latest = m
+            except OSError:
+                pass
+    return latest
+
+
+def clean_workspaces(*, dry_run: bool) -> None:
+    log("\n[10/12] Stale workspaces (>1d old, no nearby running harness)")
+    if not SRC_DIR.is_dir():
+        log("  skipped (~/src not found)")
+        return
+
+    cwds, cmdlines = get_running_harness_contexts()
+    ws_parents: list[Path] = []
+    for root, dirs, _ in os.walk(SRC_DIR):
+        dirs[:] = [d for d in dirs if d not in {".git", ".jj", "target", "node_modules", "buck-out"}]
+        for d in list(dirs):
+            if d in {".workspaces", ".worktrees"}:
+                ws_parents.append(Path(root) / d)
+                dirs.remove(d)
+
+    removed = 0
+    for ws_parent in sorted(ws_parents):
+        repo_root = ws_parent.parent
+        for entry in sorted(ws_parent.iterdir()):
+            if not entry.is_dir():
+                continue
+            is_jj = (entry / ".jj").exists()
+            is_git = (entry / ".git").exists()
+            if not (is_jj or is_git):
+                # Skip non-workspace folders (e.g. .workspaces/plans).
+                continue
+
+            age = NOW - last_touched_time(entry)
+            if age < DAY_SECS:
+                log(f"  keeping recent workspace: {entry} ({age / 3600:.1f}h old)")
+                continue
+
+            if is_harness_near(entry, repo_root, cwds, cmdlines):
+                log(f"  keeping workspace with nearby harness session: {entry}")
+                continue
+
+            log(f"  removing stale workspace: {entry} ({age / DAY_SECS:.1f}d old)")
+            if is_jj and shutil.which("jj"):
+                run_cmd(["jj", "-R", str(repo_root), "workspace", "forget", entry.name], dry_run=dry_run)
+                rm_path(entry, dry_run=dry_run)
+            elif is_git and shutil.which("git"):
+                res = run_cmd(
+                    ["git", "-C", str(repo_root), "worktree", "remove", "--force", str(entry)],
+                    dry_run=dry_run,
+                )
+                if not dry_run and (res is None or res.returncode != 0) and entry.exists():
+                    rm_path(entry, dry_run=dry_run)
+                    run_cmd(["git", "-C", str(repo_root), "worktree", "prune"], dry_run=False)
+            else:
+                rm_path(entry, dry_run=dry_run)
+            removed += 1
+
+    if removed == 0:
+        log("  no stale workspaces to remove")
+
+
+def clean_cargo_targets(*, dry_run: bool) -> None:
+    log("\n[11/12] Remove ~/src/**/target Cargo build directories")
+    if not SRC_DIR.is_dir():
+        log("  skipped (~/src not found)")
+        return
+
+    removed = 0
+    for root, dirs, files in os.walk(SRC_DIR):
+        dirs[:] = [d for d in dirs if d not in {".git", ".jj", "node_modules", "buck-out"}]
+        if "target" in dirs:
+            target_dir = Path(root) / "target"
+            dirs.remove("target")
+            if "Cargo.toml" in files or (target_dir / ".rustc_info.json").exists() or (target_dir / "CACHEDIR.TAG").exists():
+                log(f"  removing {target_dir}")
+                rm_path(target_dir, dry_run=dry_run)
+                removed += 1
+    log(f"  removed {removed} Cargo target directory(ies)")
+
+
+def clean_docker_images(*, dry_run: bool) -> None:
+    log("\n[12/12] Prune Docker images unused for >7d")
+    if not shutil.which("docker"):
+        log("  skipped (docker not found)")
+        return
+    probe = subprocess.run(
+        ["docker", "info"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if probe.returncode != 0:
+        log("  skipped (docker daemon not running)")
+        return
+    run_cmd(["docker", "image", "prune", "-a", "--filter", "until=168h", "-f"], dry_run=dry_run)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Clean up caches, old versions, stale workspaces, and build targets.")
+    parser.add_argument("--dry-run", action="store_true", help="Show what would be cleaned without deleting anything.")
+    args = parser.parse_args()
+
+    before = disk_avail_bytes()
+    log(f"disk-cleanup starting (free space: {fmt_bytes(before)}, dry_run={args.dry_run})")
+
+    clean_nix(dry_run=args.dry_run)
+    clean_trash(dry_run=args.dry_run)
+    clean_brew(dry_run=args.dry_run)
+    clean_uv(dry_run=args.dry_run)
+    clean_playwright(dry_run=args.dry_run)
+    clean_downloads_dmg(dry_run=args.dry_run)
+    clean_agent_versions(dry_run=args.dry_run)
+    clean_go_cache(dry_run=args.dry_run)
+    clean_pnpm_store(dry_run=args.dry_run)
+    clean_workspaces(dry_run=args.dry_run)
+    clean_cargo_targets(dry_run=args.dry_run)
+    clean_docker_images(dry_run=args.dry_run)
+
+    after = disk_avail_bytes()
+    delta = after - before
+    log(f"\ndisk-cleanup finished (free space: {fmt_bytes(after)}, delta: {fmt_bytes(delta)})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

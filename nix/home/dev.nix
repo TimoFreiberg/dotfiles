@@ -2,7 +2,7 @@
 let
   cfg = config.dotfiles;
   nvimFiles = [ "init.vim" "plug.vim" "leader.lua" "git.lua" "appearance.vim" "autoload/plug.vim" ];
-  scripts = [ "polytoken-wrap" "wrap-details" "herdr-polytoken" ];
+  scripts = [ "polytoken-wrap" "wrap-details" "herdr-polytoken" "disk-cleanup" ];
 in {
   programs.jujutsu = {
     enable = true;
@@ -118,6 +118,35 @@ in {
   systemd.user.timers.polytoken-remote-sync = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
     Unit.Description = "Hourly remote Polytoken session sync";
     Timer = { OnBootSec = "1min"; OnCalendar = "hourly"; };
+    Install.WantedBy = [ "timers.target" ];
+  };
+  launchd.agents.disk-cleanup = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+    enable = true;
+    config = {
+      ProgramArguments = [ "${pkgs.python3}/bin/python3" "${cfg.repoDir}/bin/disk-cleanup" ];
+      # Run weekly on Sunday at 04:00 (launchd runs missed calendar jobs after wake).
+      StartCalendarInterval = [{ Weekday = 0; Hour = 4; Minute = 0; }];
+      StandardOutPath = "${config.home.homeDirectory}/Library/Logs/disk-cleanup.log";
+      StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/disk-cleanup.log";
+      EnvironmentVariables = {
+        PATH = "/opt/homebrew/bin:/usr/local/bin:${config.home.homeDirectory}/.nix-profile/bin:${config.home.homeDirectory}/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+        HOME = config.home.homeDirectory;
+      };
+    };
+  };
+  systemd.user.services.disk-cleanup = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
+    Unit.Description = "Weekly disk cleanup of caches, old versions, stale workspaces, and Cargo targets";
+    Service = {
+      Type = "oneshot";
+      ExecStart = lib.escapeShellArgs [ "${pkgs.python3}/bin/python3" "${cfg.repoDir}/bin/disk-cleanup" ];
+      Environment = [
+        "PATH=${config.home.homeDirectory}/.nix-profile/bin:${config.home.homeDirectory}/.local/bin:/usr/local/bin:/usr/bin:/bin"
+      ];
+    };
+  };
+  systemd.user.timers.disk-cleanup = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
+    Unit.Description = "Weekly disk cleanup";
+    Timer = { OnCalendar = "weekly"; Persistent = true; };
     Install.WantedBy = [ "timers.target" ];
   };
 }
