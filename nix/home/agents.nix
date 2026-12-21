@@ -44,6 +44,8 @@
         ];
       };
     };
+    ".gemini/config/plugins/jj-diff".source =
+      config.lib.file.mkOutOfStoreSymlink "${config.dotfiles.repoDir}/agents/plugins/jj-diff";
     ".local/bin/delegate".source = pkgs.writeShellScript "delegate" ''
       export PATH="$PATH:$HOME/.nix-profile/bin:$HOME/.local/bin"
       exec ${pkgs.python3}/bin/python3 "${config.dotfiles.repoDir}/bin/delegate" "$@"

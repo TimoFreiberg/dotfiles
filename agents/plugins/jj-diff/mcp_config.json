@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "viewer": {
+      "command": "bash",
+      "args": ["${PLUGIN_ROOT}/bin/jj-diff-server"]
+    }
+  }
+}

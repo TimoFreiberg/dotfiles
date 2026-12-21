@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH="$HOME/.nix-profile/bin:$HOME/.bun/bin:$HOME/.local/bin:/etc/profiles/per-user/${USER:-}/bin:/nix/var/nix/profiles/default/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLUGIN_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+STAMP="$PLUGIN_ROOT/node_modules/.installed-stamp"
+if [[ ! -d "$PLUGIN_ROOT/node_modules" || "$PLUGIN_ROOT/package.json" -nt "$STAMP" || ( -f "$PLUGIN_ROOT/bun.lock" && "$PLUGIN_ROOT/bun.lock" -nt "$STAMP" ) ]]; then
+  (cd "$PLUGIN_ROOT" && bun install --frozen-lockfile --silent >/dev/null && touch "$STAMP")
+fi
+
+APP_HTML="$PLUGIN_ROOT/dist/app.html"
+if [[ ! -f "$APP_HTML" || "$PLUGIN_ROOT/src/app.ts" -nt "$APP_HTML" || "$PLUGIN_ROOT/src/build.mjs" -nt "$APP_HTML" ]]; then
+  (cd "$PLUGIN_ROOT" && bun run build >/dev/null)
+fi
+
+exec bun "$PLUGIN_ROOT/src/server.mjs" "$@"

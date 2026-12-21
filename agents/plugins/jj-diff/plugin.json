@@ -1,0 +1,4 @@
+{
+  "name": "jj-diff",
+  "description": "Interactive jj revision-range diff viewer for the Antigravity side pane with Shiki syntax highlighting, commit tabs, split/unified view, and per-line review comments."
+}

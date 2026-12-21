@@ -1,0 +1,15 @@
+{
+  "name": "jj-diff-mcp-app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun src/build.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "latest",
+    "@modelcontextprotocol/sdk": "latest",
+    "shiki": "4.2.0",
+    "zod": "^3.24.0"
+  }
+}
