@@ -30,20 +30,28 @@ imply that passing tests or reading the diff proves safety.
   post.
 - **Brief:** written through the `prose` skill for a reader who knows the
   product but not this change. Skip any section with nothing to say.
-  1. What the change does, and where it conflicts with the stated intent.
-  2. What the codebase now contains: new structure and flow, the
+  1. Worth second-guessing: 0 to 3 decision cards (one card per choice) naming
+     what was chosen, rejected alternatives from `Human decisions`, any simpler
+     post-implementation option, reversal cost, exact `file:line`, and a short
+     exhibit (before/after caller or failure table) when helpful.
+  2. What the change does, and where it conflicts with the stated intent.
+  3. What the codebase now contains: new structure and flow, the
      assumptions it makes, and what someone will have to maintain.
-  3. Sharp edges: surprises, new failure modes, behavior that changed
+  4. Sharp edges: surprises, new failure modes, behavior that changed
      silently.
-  4. Anything beyond the stated intent.
-  5. The few hunks worth reading yourself, ranked, each with the specific
+  5. Anything beyond the stated intent.
+  6. The few hunks worth reading yourself, ranked, each with the specific
      question the operator should answer from it (plus any open sign-off
      question not tied to a hunk).
 
 Before presenting, note in the brief where a finding contradicts it or raises
 a sign-off question. Present the brief first, then findings by severity, with
-source references, quoted code and draft review comments. Use the host’s
-native annotation surface if available. Otherwise present the report in chat.
+source references, quoted code and draft review comments. Default to an
+interactive HTML artifact with tabbed or collapsible sections (one clear thing
+at once) using the host's native HTML surface (inline/side-pane HTML via
+`generative_ui` in Antigravity, or `lavish` in CLI/Polytoken). When the HTML
+surface sandboxes `file://` links, place the ranked hunks list right underneath
+in Markdown with clickable `file:///abs/path#L1-L2` links into the editor.
 Keep any generated files outside the checkout so they survive workspace cleanup.
 
 Use annotations to clarify the report, never to change reviewed code or post

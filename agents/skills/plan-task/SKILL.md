@@ -24,21 +24,34 @@ template allows it). Ensure the plan contains:
 
 - Acceptance criteria, naming how each will be checked (lasting test, one-off
   command or script, or human check).
-- Invariants and an independently reviewable commit sequence for meaningful
-  changes.
+- Invariants (stated as observable boundaries, never internal detection
+  heuristics or error-shape checks) and an independently reviewable commit
+  sequence for meaningful changes.
 - Approved deferrals (with bounds) and stated priorities so implementers and
   reviewers preserve them. Ask when competing priorities would materially
   change the approach.
 - A short `Human decisions` section (`none` when empty) listing choices the
   operator explicitly made or confirmed, distinct from open review items, so
-  downstream passes know what carries operator authority.
+  downstream passes know what carries operator authority. Actively help the
+  operator capture one line per choice naming the rejected alternative(s) and
+  why, so PR drafts and human reviewers see the tradeoff without
+  reverse-engineering it.
+- Non-obvious integration constraints and hazards found while exploring the
+  codebase.
 
 Plan the simplest correct design that serves the task's goals, including the
 operator's stated ambition, operational constraints, and cheap human
-verification. Focus the plan on the contract—public interfaces, data/format
-boundaries, invariants, acceptance criteria, non-goals, approved deferrals, and
-`Human decisions`—and avoid prescribing internal helper names or
-function-by-function choreography unless a concrete constraint requires it.
+verification. Focus the plan on the behavioral contract: goal and scope, public
+interfaces and wire/format boundaries, observable failure and edge-case
+behavior (prefer compact state/failure tables or caller before/after snippets
+over prose), invariants, acceptance criteria with concrete checks, commit
+sequence, non-goals, approved deferrals, `Human decisions`, and non-obvious
+integration constraints. Include an implementation constraint only if a
+competent implementer doing it differently would violate a requirement, miss a
+trap that runnable repo tests won't catch (such as lifecycle ordering,
+cache/hash salting, or restart state wipes), or force cross-component rework.
+Omit function-by-function choreography, private helper signatures, and
+compiler-discoverable mechanical edit lists.
 Prefer changes whose correctness a human can establish easily,
 which does not mean minimizing diff size. Complexity must earn its place
 through a requirement, a concrete risk, or a simplification. Prefer what the
@@ -72,7 +85,9 @@ finding flags missing test infrastructure for a core behavior, ask the operator
 whether to accept the risk, cut scope, build the infrastructure in this plan,
 or spin it off, and record their choice under `Human decisions`.
 
-Fix accepted findings by tightening existing text before adding more. Re-run
+Fix accepted findings by tightening existing text before adding more. Surface
+any advisory `decisions_to_reconsider` items from the reviewer directly to the
+operator before approval without letting them trigger silent plan churn. Re-run
 the reviewer after any round that fixed a critical or high finding, giving
 later rounds only the plan diff, earlier findings, and rebuttals. At the
 level's round cap, or when findings go in circles, ask the operator. A fix that

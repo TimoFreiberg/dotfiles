@@ -67,9 +67,11 @@ review `Things to know` → **Second-look / follow-ups**:
   `Human decision` into a cleanup item).
 - Drop speculative polish.
 
-Always present the final report in your final message, appending a brief note
-of what was parked (if anything). If the host workflow or plan requires an
-end-of-run summary or walkthrough artifact, write it with the `prose` skill
-using the final report (including reader questions and unresolved findings) and,
-when commits were produced, `jj diff --stat --from <base> --to <final commit ID
-from the report>` as source material.
+Always present the final report in your final message (keeping **Worth
+second-guessing** first under `Things to know`), appending a brief note of what
+was parked (if anything). If the host workflow or plan requires an end-of-run
+summary, walkthrough artifact, or PR description draft, write it with the
+`prose` skill using the final report (including `Worth second-guessing`,
+rejected-alternative context from `Human decisions`, reader questions, and
+unresolved findings) and, when commits were produced, `jj diff --stat --from
+<base> --to <final commit ID from the report>` as source material.

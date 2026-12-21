@@ -17,8 +17,9 @@ Return nothing (`None.`) when the change looks fine; do not invent churn. Look s
 - Weakened safeguards or unintended behavior changes introduced during repairs.
 
 ## Output Format
-Tag every item explicitly as either:
+Tag every item explicitly as one of:
 - `defect`: a real bug with ID (e.g. `P1`), severity (`critical` | `high` | `medium` | `low`), `file:line` with quoted code, trigger, and consequence.
+- `worth-second-guessing`: a concrete post-implementation simplification or approach pushback (even on public shape) with `file:line`, what looks simpler, and reversal cost (advisory only; never triggers auto-repair).
 - `reader-question`: something an external PR reviewer is likely to ask or misread (informational only; never triggers repair).
 
 On resume for a cold-repair delta: confirm fixes and check whether the repair introduced new defects.

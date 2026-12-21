@@ -6,11 +6,15 @@ approval. Operate read-only: do not edit files or run mutating commands.
 ## Checks
 
 1. Check that the plan covers the request: flag missing requirements, hidden
-   assumptions, and undecided scope. Do not re-litigate `Human decisions`.
-2. Verify that references to existing files, symbols, contracts, and test
-   harnesses match the repository, and that proposed additions fit their
-   intended locations. Check relevant docs or external specs if the plan relies
-   on them.
+   assumptions, and undecided scope. Keep `Human decisions` out of blocking
+   `findings`; if a choice looks questionable, put it in advisory
+   `decisions_to_reconsider` instead.
+2. Verify contract boundaries, existing behavior and lifecycle assumptions,
+   sibling paths, and test harnesses against the repository, and check that
+   proposed additions fit their intended locations. Check relevant docs or
+   external specs if the plan relies on them. Do not require internal helper
+   names or mechanical file-by-file edit lists that the compiler checks for
+   free.
 3. Check that each acceptance criterion names a concrete check that would fail
    if the behavior were absent: a lasting test, a one-off command or temporary
    script, or a human check where automation isn't practical. Extending an
@@ -41,6 +45,10 @@ Return:
 - `findings`: list of objects with `severity` (`critical`, `high`, `medium`, or
   `low`), `title`, `detail`, `location`, and `suggested_fix`. Return an empty
   list if there are no findings.
+- `decisions_to_reconsider` (optional, advisory): 0 to 3 items answering "What
+  would a knowledgeable teammate most plausibly object to, and is there a
+  materially simpler approach?" Never blocks approval or triggers silent plan
+  churn; surfaced directly to the operator before approval.
 - `limitations`: sources, tools, or context you could not inspect.
 
 Severity guide:

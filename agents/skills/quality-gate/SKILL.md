@@ -31,7 +31,7 @@ Dispatch Round 1 in parallel per the Tier Matrix, enforcing per-role input bound
 - **Maintainer & leanness** (`references/maintainer.md`): receives repo access, `<base>..<baseline>`, blocked scope, and **only** `Human decisions` (never the full plan or plan path). On `routine`, the single combined worker receives both briefs plus the plan's contract (or stated intent). Surface notable `Where next` notes or `Human decisions` challenges in a visible message as soon as Maintainer finishes.
 
 **Repair & Verify loop** (keep repair commits separate on top of `<baseline>`; do **not** squash mid-flight):
-- **Round 1 repair:** if Round 1 returns any accepted actionable findings—including Round 1 `medium`/leanness improvements that fit scope without contradicting `Human decisions`—dispatch one `implementer` with the plan (or intent) and all in-scope findings. Hold findings to the plan/intent: reject unrequested scope unless it fixes a real defect; escalate to the operator if removing an approved safeguard/feature would change scope or operational contract.
+- **Round 1 repair:** if Round 1 returns any accepted actionable findings (including Round 1 `medium` or leanness improvements that fit scope without contradicting `Human decisions`), dispatch one `implementer` with the plan (or intent) and all in-scope findings. Automated repair never overrides `Human decisions` without checking with the operator; route advisory `worth-second-guessing` items from Maintainer or Cold PR straight to the final report instead of auto-applying them. Hold findings to the plan/intent: reject unrequested scope unless it fixes a real defect; escalate to the operator if removing an approved safeguard/feature would change scope or operational contract.
 - **Round 2+:** open only while any `critical` or `high` finding remains open. Resume each original reviewer handle whose findings were repaired (or Maintainer if repairs made nontrivial changes) with the repair delta (`jj diff --git --from <previous> --to <repair>`) plus fixes and rebuttals. Skip resuming reviewers with no blocking findings and no findings repaired, and skip re-review on a rebuttal-only round.
 - **Caps & failures:** stop at the tier's round cap (Round 1 counts) or on oscillation and mark remaining findings `unresolved`. Never downgrade a severity to pass a round. A failed or malformed reviewer report is a failed round, not a pass—fix the cause and rerun up to twice per reviewer (not counted against the cap), then mark incomplete/`unresolved`.
 
@@ -72,9 +72,12 @@ Return this 3-section report (omit `Things to know` or `Unresolved findings` onl
    - Mandatory 1-line `Passes:` ledger listing every step's outcome or explicit skip reason, e.g.:
      `Passes: R1(2C+1M, 2r) → cleanup(skip: none) → cold-pr(1H fixed, verified) → finalize(3 commits, verify-reorg ok) → prose(writer+editor)`
 2. **Things to know** (use only the non-empty labels, in this exact order):
+   - **Worth second-guessing:** 0 to 3 concise decision cards naming what was chosen (with rejected alternatives from `Human decisions`), any simpler post-implementation option spotted by Maintainer or Cold PR (`worth-second-guessing`), reversal cost, exact `file:line` hunk, and a short exhibit (before/after caller or failure table) when helpful.
    - **Blocked:** bounded decision the operator must make and what remains unimplemented.
    - **Beyond plan:** anything added beyond the plan/intent and why it stayed.
    - **Rebutted:** rebutted findings with one-line evidence.
    - **Reader questions:** `reader-question` items from Maintainer / Cold PR.
    - **Second-look / follow-ups:** Maintainer `Where next`, unapplied improvements, and incidental out-of-scope observations (`file:line` and evidence, TODO-ready; do not search for or fix them).
 3. **Unresolved findings:** a single fenced, pasteable handoff block containing plan path (if any), `<base>` and `<final>` commit IDs, review level, any blocked decision/remaining scope, and per finding: ID, severity, `file:line`, why unresolved, what to do, and evidence.
+
+When drafting a PR description from this report, carry forward the rejected-alternative context from `Human decisions`.
