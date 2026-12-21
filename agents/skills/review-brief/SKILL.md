@@ -10,9 +10,13 @@ afterwards. Don't post comments, edit code, or give a merge verdict.
 Settle the scope first (PR URL, branch, or revset); ask if it's unclear.
 Check out someone else's PR in a jj workspace per `jj-workspaces` so
 references point at real code, and remove the workspace when done. Read the
-stated intent if there is one (PR description, ticket, or plan), then
-dispatch two jobs in parallel with the scope, checkout, and stated intent.
-Both must reconstruct what the change does from the diff and checkout,
+stated intent if there is one (PR description, ticket, or plan). If
+`quality-gate` already completed in this session on the exact final tree (with
+no subsequent code edits), skip dispatching **Findings** and reuse the gate's
+unresolved findings, rebuttals, Maintainer notes, and `reader-question` items,
+dispatching only the fresh **Brief** writer. Otherwise, dispatch **Findings**
+and **Brief** in parallel with the scope, checkout, and stated intent. Every
+worker must reconstruct what the change does from the diff and checkout,
 treating the stated intent as claims to check rather than facts. Separate
 what code and tests establish from what is assumed or unverified; never
 imply that passing tests or reading the diff proves safety.

@@ -24,9 +24,14 @@ Record the base commit ID (not the jj change ID) before any implementation.
 
 Use the `delegate` skill for the `implementer` group.
 
-One fresh implementer gets the whole plan. Split into sequential phases (fresh
-implementer each, never concurrent) only when the plan defines phases or would
-exhaust one context. Implementers verify each acceptance criterion with tests
+One fresh implementer gets the whole plan and builds any planned commit
+sequence in one context. Split into sequential phases (fresh implementer each,
+never concurrent) only when the work would exhaust one context or spans
+genuinely independent units (such as separate repositories), not just because
+the plan has phase headings or multiple commits. The plan's contract,
+invariants, and `Human decisions` are binding, while internal implementation
+choices belong to the implementer (prefer the simplest code that satisfies the
+contract). Implementers verify each acceptance criterion with tests
 or one-off checks, commit at a verified state (following any commit sequence
 the plan defines), and report changed files, verification per acceptance
 criterion, commands run with results, assumptions, blockers, and out-of-scope
