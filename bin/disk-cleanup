@@ -369,8 +369,18 @@ def clean_workspaces(*, dry_run: bool) -> None:
                 continue
 
             log(f"  removing stale workspace: {entry} ({age / DAY_SECS:.1f}d old)")
-            if is_jj and shutil.which("jj"):
-                run_cmd(["jj", "-R", str(repo_root), "workspace", "forget", entry.name], dry_run=dry_run)
+            if is_jj:
+                if not shutil.which("jj"):
+                    log(f"  keeping jj workspace (jj not found): {entry}")
+                    continue
+                # Snapshot and forget this workspace without touching repo_root's working copy.
+                forget = run_cmd(
+                    ["jj", "--no-pager", "-R", str(entry), "workspace", "forget"],
+                    dry_run=dry_run,
+                )
+                if forget is not None and forget.returncode != 0:
+                    log(f"  keeping jj workspace (forget failed): {entry}")
+                    continue
                 rm_path(entry, dry_run=dry_run)
             elif is_git and shutil.which("git"):
                 res = run_cmd(
