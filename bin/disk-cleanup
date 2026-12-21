@@ -296,13 +296,11 @@ def get_running_harness_contexts() -> tuple[set[Path], list[str]]:
 
 
 def is_harness_near(path: Path, repo_root: Path, cwds: set[Path], cmdlines: list[str]) -> bool:
-    """True if a running harness is in `path`, in `repo_root`, or references `path`."""
+    """True if a running harness is in `path` or references `path`."""
     resolved_ws = path.resolve()
     resolved_repo = repo_root.resolve()
     for cwd in cwds:
         if cwd == resolved_ws or resolved_ws in cwd.parents:
-            return True
-        if cwd == resolved_repo:
             return True
     ws_str = str(resolved_ws)
     ws_name = resolved_ws.name
@@ -310,6 +308,20 @@ def is_harness_near(path: Path, repo_root: Path, cwds: set[Path], cmdlines: list
         if ws_str in cmd or (len(ws_name) >= 4 and ws_name in cmd and resolved_repo.name in cmd):
             return True
     return False
+
+
+def is_jj_workspace_forgotten(entry: Path) -> bool:
+    """True if `entry` is an already-forgotten jj workspace directory."""
+    try:
+        res = subprocess.run(
+            ["jj", "--no-pager", "--ignore-working-copy", "-R", str(entry), "status"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return False
+    return res.returncode == 0 and res.stdout.strip() == "No working copy."
 
 
 def last_touched_time(ws_path: Path) -> float:
@@ -373,14 +385,17 @@ def clean_workspaces(*, dry_run: bool) -> None:
                 if not shutil.which("jj"):
                     log(f"  keeping jj workspace (jj not found): {entry}")
                     continue
-                # Snapshot and forget this workspace without touching repo_root's working copy.
-                forget = run_cmd(
-                    ["jj", "--no-pager", "-R", str(entry), "workspace", "forget"],
-                    dry_run=dry_run,
-                )
-                if forget is not None and forget.returncode != 0:
-                    log(f"  keeping jj workspace (forget failed): {entry}")
-                    continue
+                if is_jj_workspace_forgotten(entry):
+                    log(f"  already forgotten in jj; deleting directory: {entry}")
+                else:
+                    # Snapshot and forget this workspace without touching repo_root's working copy.
+                    forget = run_cmd(
+                        ["jj", "--no-pager", "-R", str(entry), "workspace", "forget"],
+                        dry_run=dry_run,
+                    )
+                    if forget is not None and forget.returncode != 0:
+                        log(f"  keeping jj workspace (forget failed): {entry}")
+                        continue
                 rm_path(entry, dry_run=dry_run)
             elif is_git and shutil.which("git"):
                 res = run_cmd(

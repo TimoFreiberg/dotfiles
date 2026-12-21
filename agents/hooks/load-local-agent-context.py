@@ -12,9 +12,29 @@ LOCAL_FILES = ("AGENTS.local.md", "CLAUDE.local.md")
 
 
 def repo_root(start: Path) -> Path | None:
-    """Find the repository root containing the current working directory."""
+    """Find the repository root containing the current working directory.
+
+    In a secondary jj workspace, `.jj/repo` is a file pointing to the main
+    repository's `.jj/repo` directory; follow it so the main checkout's
+    `AGENTS.local.md` is loaded without copying it into each workspace.
+    """
     for directory in (start.resolve(), *start.resolve().parents):
-        if (directory / ".jj" / "repo").exists() or (directory / ".git").exists():
+        jj_repo = directory / ".jj" / "repo"
+        if jj_repo.is_file():
+            try:
+                target = jj_repo.read_text().strip()
+            except OSError:
+                target = ""
+            if target:
+                resolved_repo = (jj_repo.parent / target).resolve()
+                if (
+                    resolved_repo.is_dir()
+                    and resolved_repo.name == "repo"
+                    and resolved_repo.parent.name == ".jj"
+                ):
+                    return resolved_repo.parent.parent
+            return directory
+        if jj_repo.is_dir() or (directory / ".git").exists():
             return directory
     return None
 

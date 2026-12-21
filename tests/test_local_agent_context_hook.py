@@ -132,6 +132,25 @@ class LocalAgentContextHookTests(unittest.TestCase):
             self.assertIn(str((repo_a / "AGENTS.local.md").resolve()), msg)
             self.assertIn(str((repo_b / "AGENTS.local.md").resolve()), msg)
 
+    def test_secondary_jj_workspace_resolves_main_repo_root(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            main_repo = root / "main-repo"
+            (main_repo / ".jj" / "repo").mkdir(parents=True)
+            (main_repo / "AGENTS.local.md").write_text("Main repo local rules\n")
+
+            ws = main_repo / ".workspaces" / "feature-a"
+            nested = ws / "src" / "sub"
+            nested.mkdir(parents=True)
+            (ws / ".jj").mkdir(parents=True)
+            (ws / ".jj" / "repo").write_text("../../../.jj/repo")
+
+            self.assertEqual(MODULE.repo_root(nested), main_repo.resolve())
+            loaded = MODULE.load_context(MODULE.repo_root(nested))
+            self.assertIsNotNone(loaded)
+            assert loaded is not None
+            self.assertIn("Main repo local rules", loaded[0])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,7 +13,6 @@ Create it in the repo's `.workspaces/` directory (add `.workspaces/` to the
 ignore file if missing), named after the task:
 
     jj workspace add --name NAME [-r <rev>] <repo>/.workspaces/NAME
-    test ! -f <repo>/AGENTS.local.md || cp <repo>/AGENTS.local.md <repo>/.workspaces/NAME/
 
 Always remove it when the task is done; no workspace outlives its task. Add a
 todo for that now. Work in it with `pushd .workspaces/NAME`.
