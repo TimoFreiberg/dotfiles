@@ -22,7 +22,7 @@ interface DiffSummary {
   deletions: number;
 }
 
-type ItemStatus = "draft" | "attached" | "sent";
+type ItemStatus = "draft" | "attached";
 
 interface ReviewItem {
   id: string;
@@ -32,10 +32,9 @@ interface ReviewItem {
   side: "old" | "new";
   line: number;
   startLine?: number;
-  body: string; // "" for bare quote, non-empty for comment
+  body: string;
   codePreview: string;
   status: ItemStatus;
-  sentAt?: number;
 }
 
 interface PendingSelection {
@@ -101,6 +100,7 @@ let trayOpen = false;
 let pendingSel: PendingSelection | null = null;
 let canUpdateContext = false;
 let inFlightAttach = false;
+const inFlightIds = new Set<string>();
 let reviewError = "";
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let lastToolArgs: { repo?: string; range?: string; from?: string; to?: string } = {};
@@ -128,15 +128,6 @@ function shortRange(range: string): string {
 
 function formatLineSpan(startLine: number | undefined, line: number): string {
   return startLine && startLine !== line ? `L${startLine}–L${line}` : `L${line}`;
-}
-
-function formatTime(ts?: number): string {
-  if (!ts) return "";
-  try {
-    return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  } catch {
-    return "";
-  }
 }
 
 function showToast(msg: string) {
@@ -203,12 +194,12 @@ function persistItems() {
   return persistItemsFor(session.draftKey, [...items]);
 }
 
-function markItemsStatusFor(targetKey: string, itemIds: string[], status: ItemStatus, sentAt?: number) {
+function markItemsStatusFor(targetKey: string, itemIds: string[], status: ItemStatus) {
   saveChain = saveChain.then(async () => {
     try {
       const res = await app.callServerTool({
         name: "mark_items_status",
-        arguments: { draftKey: targetKey, itemIds, status, ...(sentAt ? { sentAt } : {}) },
+        arguments: { draftKey: targetKey, itemIds, status },
       });
       if (res.isError) {
         showToast("Warning: failed to update review item status.");
@@ -536,10 +527,20 @@ function renderReviewBar() {
     btn.addEventListener("click", async () => {
       const target = items.find((i) => i.id === btn.dataset.itemId);
       if (!target) return;
+      const origGen = sessionGen;
       trayOpen = false;
       renderReviewBar();
       if (target.viewId !== activeViewId) {
         await selectView(target.viewId);
+        if (origGen !== sessionGen || activeViewId !== target.viewId) return;
+      }
+      // Clear any active file filter so the target file is visible
+      const filterEl = document.getElementById("file-filter") as HTMLInputElement | null;
+      if (filterEl && filterEl.value) {
+        filterEl.value = "";
+        document.querySelectorAll<HTMLElement>(".sidebar-file, .file-card").forEach((el) => {
+          el.classList.remove("hidden");
+        });
       }
       const lineAttr = target.side === "old" ? "data-old" : "data-new";
       const row = document.querySelector<HTMLElement>(
@@ -552,18 +553,17 @@ function renderReviewBar() {
         `.comment-card[data-item-id="${CSS.escape(target.id)}"]`
       );
       const scrollTarget = card || row;
-      if (scrollTarget) {
-        scrollTarget.scrollIntoView({ behavior: "smooth", block: "center" });
-        const flashEl = card || row;
-        if (flashEl) {
-          flashEl.classList.remove("is-flash");
-          void flashEl.offsetWidth;
-          flashEl.classList.add("is-flash");
-          flashEl.addEventListener("animationend", () => flashEl.classList.remove("is-flash"), {
-            once: true,
-          });
-        }
+      if (!scrollTarget) {
+        showToast(`Could not locate ${target.file}:${target.line} in this view.`);
+        return;
       }
+      scrollTarget.scrollIntoView({ behavior: "smooth", block: "center" });
+      scrollTarget.classList.remove("is-flash");
+      void scrollTarget.offsetWidth;
+      scrollTarget.classList.add("is-flash");
+      scrollTarget.addEventListener("animationend", () => scrollTarget.classList.remove("is-flash"), {
+        once: true,
+      });
     });
   });
 
@@ -580,12 +580,14 @@ function renderReviewBar() {
     if (!canUpdateContext || !session || drafts.length === 0 || inFlightAttach) return;
     inFlightAttach = true;
     reviewError = "";
-    renderReviewBar();
 
     const origSessionGen = sessionGen;
     const origSession = session;
-    const batch = [...drafts];
+    const batch = drafts.map((i) => ({ ...i }));
     const batchIds = batch.map((i) => i.id);
+    for (const id of batchIds) inFlightIds.add(id);
+    renderReviewBar();
+
     const md = formatReviewMarkdown(origSession, batch, "");
     try {
       await app.updateModelContext({
@@ -601,18 +603,25 @@ function renderReviewBar() {
           },
         ],
       });
-      await markItemsStatusFor(origSession.draftKey, batchIds, "attached");
+      // updateModelContext replaces the host pill, so drop any previous round's attached items
+      // and mark only this batch as attached.
+      const idSet = new Set(batchIds);
       if (origSessionGen === sessionGen) {
-        const idSet = new Set(batchIds);
-        items = items.map((i) => (idSet.has(i.id) ? { ...i, status: "attached" } : i));
+        items = items
+          .filter((i) => i.status !== "attached")
+          .map((i) => (idSet.has(i.id) ? { ...i, status: "attached" } : i));
         trayOpen = false;
+        await persistItemsFor(origSession.draftKey, [...items]);
         showToast(`Attached ${batch.length} item(s) to chat composer.`);
+      } else {
+        await markItemsStatusFor(origSession.draftKey, batchIds, "attached");
       }
     } catch (err: any) {
       if (origSessionGen === sessionGen) {
         reviewError = `Attach failed: ${String(err?.message || err)}`;
       }
     } finally {
+      for (const id of batchIds) inFlightIds.delete(id);
       inFlightAttach = false;
       if (origSessionGen === sessionGen) {
         syncInlineComments();
@@ -622,15 +631,26 @@ function renderReviewBar() {
   });
 
   document.getElementById("btn-restore-attached")?.addEventListener("click", async () => {
-    if (!session) return;
-    const attachedIds = items.filter((i) => i.status === "attached").map((i) => i.id);
-    items = items.map((i) => (i.status === "attached" ? { ...i, status: "draft" } : i));
-    if (canUpdateContext) {
-      await app.updateModelContext({ content: [] }).catch(() => {});
+    if (!session || inFlightAttach) return;
+    const origSessionGen = sessionGen;
+    const origSession = session;
+    reviewError = "";
+    try {
+      if (canUpdateContext) {
+        await app.updateModelContext({ content: [] });
+      }
+      if (origSessionGen !== sessionGen) return;
+      items = items.map((i) => (i.status === "attached" ? { ...i, status: "draft" } : i));
+      await persistItemsFor(origSession.draftKey, [...items]);
+    } catch (err: any) {
+      if (origSessionGen === sessionGen) {
+        reviewError = `Restore failed: ${String(err?.message || err)}`;
+      }
     }
-    await markItemsStatusFor(session.draftKey, attachedIds, "draft");
-    syncInlineComments();
-    renderReviewBar();
+    if (origSessionGen === sessionGen) {
+      syncInlineComments();
+      renderReviewBar();
+    }
   });
 
   document.getElementById("btn-dismiss-attached")?.addEventListener("click", async () => {
@@ -645,23 +665,12 @@ function buildItemGroupRowHtml(group: ReviewItem[]): string {
   const cards = group
     .map((item) => {
       const span = formatLineSpan(item.startLine, item.line);
-      if (item.status === "sent") {
-        const summary = item.body || item.codePreview.trim().split("\n")[0] || "(quoted)";
-        return `
-          <div class="comment-card is-sent" data-item-id="${esc(item.id)}">
-            <div class="comment-meta">
-              <span class="mono">✓ sent${item.sentAt ? ` ${esc(formatTime(item.sentAt))}` : ""} · ${esc(item.file)}:${span}</span>
-              <button type="button" class="btn-link reopen-item" data-item-id="${esc(item.id)}">Reopen</button>
-            </div>
-            <div class="comment-body muted">${esc(summary)}</div>
-          </div>`;
-      }
       if (item.status === "attached") {
         const summary = item.body || item.codePreview.trim().split("\n")[0] || "(quoted)";
         return `
           <div class="comment-card is-sent" data-item-id="${esc(item.id)}">
             <div class="comment-meta">
-              <span class="mono">↗ handed to composer · ${esc(item.file)}:${span}</span>
+              <span class="mono">↗ attached to composer · ${esc(item.file)}:${span}</span>
               <button type="button" class="btn-link reopen-item" data-item-id="${esc(item.id)}">Reopen</button>
             </div>
             <div class="comment-body muted">${esc(summary)}</div>
@@ -688,11 +697,7 @@ function buildItemGroupRowHtml(group: ReviewItem[]): string {
 function syncInlineComments() {
   document.querySelectorAll("tr.comment-row").forEach((el) => el.remove());
 
-  const visibleItems = items.filter((item) => {
-    if (item.viewId !== activeViewId) return false;
-    if (item.status === "sent") return false;
-    return true;
-  });
+  const visibleItems = items.filter((item) => item.viewId === activeViewId);
 
   const byRow = new Map<Element, ReviewItem[]>();
   for (const item of visibleItems) {
@@ -1023,6 +1028,7 @@ function renderViewContent(view: DiffView) {
 
 async function selectView(viewId: string) {
   if (!session) return;
+  hideSelectionPopover();
   const reqSessionGen = sessionGen;
   const reqViewGen = ++viewReqGen;
   const reqDiffId = session.diffId;
@@ -1120,7 +1126,7 @@ async function renderShellAndLoadView(viewId: string) {
           .join("")}
       </div>
     </div>
-    <button type="button" id="btn-toggle-sidebar" class="sidebar-edge-toggle" title="Toggle file list (b)" aria-label="Toggle file list" aria-expanded="${sidebarOpen ? "true" : "false"}">${sidebarOpen ? "‹" : "›"}</button>
+    <button type="button" id="btn-toggle-sidebar" class="sidebar-edge-toggle${sidebarOpen ? " is-open" : ""}" title="Toggle file list (b)" aria-label="Toggle file list" aria-expanded="${sidebarOpen ? "true" : "false"}">${sidebarOpen ? "‹" : "›"}</button>
     <div id="review-bar" class="review-bar hidden"></div>
     <div id="view-content" class="content-wrap"></div>`;
 
@@ -1176,7 +1182,7 @@ function getSelectionPopover(): HTMLElement {
       const selInfo = pendingSel;
       hideSelectionPopover();
       window.getSelection()?.removeAllRanges();
-      if (!selInfo) return;
+      if (!selInfo || !selInfo.endRow.isConnected) return;
       openCommentComposer(
         selInfo.endRow,
         selInfo.file,
@@ -1218,24 +1224,50 @@ function resolveDiffSelection(): { info: PendingSelection; rect: DOMRect } | nul
   const file = startRow.dataset.file || "";
   if (!file || file !== endRow.dataset.file) return null;
 
-  const isSplit = Boolean(startRow.closest("table.diff-split"));
+  const table = startRow.closest("table");
+  if (!table || table !== endRow.closest("table")) return null;
+  const isSplit = table.classList.contains("diff-split");
+
   let side: "old" | "new" = "new";
   if (isSplit) {
-    side = startEl.closest("td.split-left") ? "old" : "new";
+    const startLeft = Boolean(startEl.closest("td.split-left"));
+    const endLeft = Boolean(endEl.closest("td.split-left"));
+    const startRight = Boolean(startEl.closest("td.split-right"));
+    const endRight = Boolean(endEl.closest("td.split-right"));
+    if (startLeft && endLeft) side = "old";
+    else if (startRight && endRight) side = "new";
+    else return null; // Reject cross-side selections in split view
   } else {
     side = startRow.dataset.new ? "new" : "old";
   }
 
-  const lineFromRow = (row: HTMLElement, preferred: "old" | "new"): number => {
-    const p = preferred === "old" ? row.dataset.old : row.dataset.new;
-    const fb = preferred === "old" ? row.dataset.new : row.dataset.old;
-    return Number(p || fb || 0);
-  };
-  const l1 = lineFromRow(startRow, side);
-  const l2 = lineFromRow(endRow, side);
-  if (!l1 && !l2) return null;
-  const startLine = Math.min(l1 || l2, l2 || l1);
-  const endLine = Math.max(l1 || l2, l2 || l1);
+  // Collect all diff rows between startRow and endRow on the chosen side only
+  const allRows = Array.from(table.querySelectorAll<HTMLElement>("tr.diff-line"));
+  const idxA = allRows.indexOf(startRow);
+  const idxB = allRows.indexOf(endRow);
+  if (idxA < 0 || idxB < 0) return null;
+  const slice = allRows.slice(Math.min(idxA, idxB), Math.max(idxA, idxB) + 1);
+
+  const lineAttr = side === "old" ? "data-old" : "data-new";
+  const matchedRows: { row: HTMLElement; num: number; text: string }[] = [];
+  for (const r of slice) {
+    const rawNum = r.getAttribute(lineAttr);
+    if (!rawNum) continue;
+    const cell = isSplit
+      ? r.querySelector(side === "old" ? "td.split-left" : "td.split-right")
+      : r.querySelector("td.code");
+    matchedRows.push({ row: r, num: Number(rawNum), text: cell?.textContent || "" });
+  }
+  if (matchedRows.length === 0) return null;
+
+  const startLine = matchedRows[0].num;
+  const endLine = matchedRows[matchedRows.length - 1].num;
+  const anchorRow = matchedRows[matchedRows.length - 1].row;
+  // For single-row selections, keep the exact selected substring; for multi-row, use clean side-only lines
+  const snippet =
+    matchedRows.length === 1
+      ? text
+      : matchedRows.map((m) => m.text).join("\n").trim();
 
   const rect = range.getBoundingClientRect();
   if (rect.width === 0 && rect.height === 0) return null;
@@ -1246,8 +1278,8 @@ function resolveDiffSelection(): { info: PendingSelection; rect: DOMRect } | nul
       side,
       startLine,
       endLine,
-      text: text.slice(0, 2000),
-      endRow,
+      text: snippet.slice(0, 2000),
+      endRow: anchorRow,
     },
     rect,
   };
@@ -1298,18 +1330,50 @@ document.addEventListener("click", async (e) => {
   if (editBtn) {
     const item = items.find((i) => i.id === editBtn.dataset.itemId);
     const card = editBtn.closest(".comment-card") as HTMLElement | null;
-    if (item && card) openItemEditor(item, card);
+    if (item && card && !inFlightIds.has(item.id)) openItemEditor(item, card);
     return;
   }
 
   const reopenBtn = target.closest(".reopen-item") as HTMLElement | null;
   if (reopenBtn) {
     const item = items.find((i) => i.id === reopenBtn.dataset.itemId);
-    if (item && session) {
-      item.status = "draft";
-      await markItemsStatusFor(session.draftKey, [item.id], "draft");
-      syncInlineComments();
-      renderReviewBar();
+    if (item && session && !inFlightAttach) {
+      const origGen = sessionGen;
+      const origSession = session;
+      const remainingAttached = items.filter((i) => i.status === "attached" && i.id !== item.id);
+      try {
+        if (canUpdateContext) {
+          if (remainingAttached.length === 0) {
+            await app.updateModelContext({ content: [] });
+          } else {
+            const md = formatReviewMarkdown(origSession, remainingAttached, "");
+            await app.updateModelContext({
+              content: [
+                {
+                  type: "text",
+                  text: md,
+                  _meta: {
+                    "com.google.antigravity/ui": {
+                      label: `jj-diff review (${remainingAttached.length})`,
+                    },
+                  },
+                },
+              ],
+            });
+          }
+        }
+        if (origGen !== sessionGen) return;
+        item.status = "draft";
+        await persistItemsFor(origSession.draftKey, [...items]);
+      } catch (err: any) {
+        if (origGen === sessionGen) {
+          reviewError = `Reopen failed: ${String(err?.message || err)}`;
+        }
+      }
+      if (origGen === sessionGen) {
+        syncInlineComments();
+        renderReviewBar();
+      }
     }
     return;
   }
@@ -1317,6 +1381,7 @@ document.addEventListener("click", async (e) => {
   const delBtn = target.closest(".delete-item") as HTMLElement | null;
   if (delBtn) {
     const id = delBtn.dataset.itemId;
+    if (id && inFlightIds.has(id)) return;
     const idx = items.findIndex((i) => i.id === id);
     if (idx >= 0) {
       items.splice(idx, 1);
@@ -1360,7 +1425,7 @@ document.addEventListener("mousedown", (e) => {
   }
 });
 
-window.addEventListener("scroll", hideSelectionPopover, { passive: true });
+window.addEventListener("scroll", hideSelectionPopover, { capture: true, passive: true });
 
 document.addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || e.isComposing) return;

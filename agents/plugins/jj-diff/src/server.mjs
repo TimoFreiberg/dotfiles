@@ -275,8 +275,7 @@ const ReviewItemSchema = z.object({
   startLine: z.number().optional(),
   body: z.string(),
   codePreview: z.string(),
-  status: z.enum(["draft", "attached", "sent"]).default("draft"),
-  sentAt: z.number().optional(),
+  status: z.enum(["draft", "attached"]).default("draft"),
 });
 
 registerAppTool(
@@ -343,12 +342,11 @@ registerAppTool(
   "mark_items_status",
   {
     title: "Update status of specific review items",
-    description: "App-only tool that atomically transitions specific item IDs (e.g. draft -> sent or attached) without clobbering newer drafts.",
+    description: "App-only tool that atomically transitions specific item IDs (draft <-> attached) without clobbering newer drafts.",
     inputSchema: {
       draftKey: z.string(),
       itemIds: z.array(z.string()),
-      status: z.enum(["draft", "attached", "sent"]),
-      sentAt: z.number().optional(),
+      status: z.enum(["draft", "attached"]),
     },
     _meta: {
       ui: {
@@ -356,14 +354,14 @@ registerAppTool(
       },
     },
   },
-  async ({ draftKey, itemIds, status, sentAt }) => {
+  async ({ draftKey, itemIds, status }) => {
     const idSet = new Set(itemIds);
     const existing = draftStore.get(draftKey) || [];
     let updated = 0;
     const next = existing.map((item) => {
       if (!idSet.has(item.id)) return item;
       updated++;
-      return { ...item, status, ...(sentAt ? { sentAt } : {}) };
+      return { ...item, status };
     });
     if (next.length === 0) draftStore.delete(draftKey);
     else draftStore.set(draftKey, next);

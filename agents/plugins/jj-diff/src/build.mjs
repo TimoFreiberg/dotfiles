@@ -322,6 +322,8 @@ html.light .tok { color: var(--shiki-light); }
   position: sticky;
   top: calc(var(--sticky-offset) + 6px);
   z-index: 20;
+  max-height: min(140px, 24vh);
+  overflow-y: auto;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
 }
 .commit-banner-top {
