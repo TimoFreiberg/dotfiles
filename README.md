@@ -45,7 +45,7 @@ username, and required Jujutsu author name and email:
         modules = [
           dotfiles.homeManagerModules.default
           ({ lib, ... }: {
-            dotfiles.releasesLockFile = lib.mkIf (builtins.pathExists ./releases.lock.json) ./releases.lock.json;
+            dotfiles.miseLockFile = lib.mkIf (builtins.pathExists ./mise.lock) ./mise.lock;
             home.username = "<username>";
             home.homeDirectory = "/absolute/home/path";
             home.stateVersion = "25.05";
@@ -73,8 +73,8 @@ nix run nixpkgs#home-manager -- switch --flake "path:$HOME/.config/nix/local#def
 The `dotfiles` input tracks `main`, not uncommitted work in `@`. After committing
 changes, point `main` at the commit with `jj bookmark set main -r @-` and refresh
 the input before a manual switch. Alternatively, after updating `main`, run
-`$HOME/dotfiles/bin/update` to refresh release pins in
-`~/.config/nix/local/releases.lock.json`, update inputs, and switch in one step
+`$HOME/dotfiles/bin/update` to update flake inputs, switch Home Manager, and
+upgrade `mise` tools in one step
 (on fleet-managed machines, `bin/update` automatically delegates to
 `update-all --fast`; pass `--full` for a full fleet update — see
 [`docs/fleet.md`](docs/fleet.md)):

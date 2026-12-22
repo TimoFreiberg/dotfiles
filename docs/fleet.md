@@ -16,9 +16,9 @@ A fleet repository only needs its configuration and lock files (either at the re
 ├── flake.nix            # Imports dotfiles.homeManagerModules.default
 ├── flake.lock           # Shared lock across all hosts in the fleet
 ├── fleet.json           # Host inventory, input lists, and update/vetting policy
-├── releases.lock.json   # Pinned GitHub release versions (updated via dotfiles/nix/update-releases)
+├── mise.lock            # Cross-platform mise tool lockfile (claude, codex, jj, jcw, polytoken)
 ├── hosts/<host>/        # Per-host Home Manager / NixOS modules
-└── modules/             # Fleet-wide modules (sets dotfiles.fleetDir and dotfiles.releasesLockFile)
+└── modules/             # Fleet-wide modules (sets dotfiles.fleetDir and dotfiles.miseLockFile)
 ```
 
 The shared fleet plumbing lives in `dotfiles`:
@@ -38,12 +38,12 @@ dotfiles/
 
 ## Wiring `dotfiles` in a fleet flake
 
-In `<fleet-dir>/flake.nix`, import `dotfiles` and pass its module to each host's Home Manager configuration, pointing `dotfiles.releasesLockFile` and `dotfiles.fleetDir` at the fleet repo:
+In `<fleet-dir>/flake.nix`, import `dotfiles` and pass its module to each host's Home Manager configuration, pointing `dotfiles.miseLockFile` and `dotfiles.fleetDir` at the fleet repo:
 
 ```nix
 {
   # In a shared fleet Home Manager module:
-  dotfiles.releasesLockFile = ../../releases.lock.json;
+  dotfiles.miseLockFile = ../../mise.lock;
   dotfiles.fleetDir = "${config.home.homeDirectory}/nix-hosts";
 }
 ```
@@ -82,7 +82,7 @@ Setting `dotfiles.fleetDir` writes `~/.config/nix/fleet-dir`, which tells `updat
 ## Updater commands (`update-all` / `fleet-update`)
 
 - `update-all` — full manual update (24h `nixpkgs` cooldown, Home Manager + Homebrew on macOS, and deployment to reachable remote hosts).
-- `update-all --fast` — fast-lane update: bumps `policy.fastLaneInputs` + `releases.lock.json`, builds, commits/pushes lock updates, and switches Home Manager.
+- `update-all --fast` — fast-lane update: bumps `policy.fastLaneInputs` + `mise.lock`, builds, commits/pushes lock updates, switches Home Manager, and syncs `mise` tools.
 - `update-all --nightly` — scheduled autonomous run that builds candidates, vets the closure diff, and either switches or holds for interactive review in Rex.
 - `update-all -v` / `--verbose` — stream full command output instead of compact per-change summaries.
 

@@ -60,11 +60,11 @@
       run install -m 600 ${../../agents/delegate.example.json} "$target"
     fi
   '';
-  # Install claude, codex, and agy via their official installers when absent from ~/.local/bin.
+  # Install agy via its official installer when absent from ~/.local/bin (claude and codex are managed by mise).
   home.activation.installAgentClis = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:${lib.makeBinPath [ pkgs.bash pkgs.coreutils pkgs.curl pkgs.gnugrep pkgs.gnused pkgs.gnutar pkgs.gzip pkgs.jq pkgs.zstd ]}:$PATH" \
       $DRY_RUN_CMD ${pkgs.bash}/bin/bash ${../../scripts/update-agent-clis} --install-only || \
-      echo "warning: one or more agent CLI installers failed (will retry on next switch/update)" >&2
+      echo "warning: agent CLI installer failed (will retry on next switch/update)" >&2
   '';
   # Polytoken ignores symlinks at ~/.config/polytoken/AGENTS.md, so copy it as a 0600 regular file.
   home.activation.materializePolytokenAgentsMd = lib.hm.dag.entryAfter [ "writeBoundary" ] ''

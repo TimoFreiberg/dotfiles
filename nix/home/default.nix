@@ -1,10 +1,7 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.dotfiles;
-  custom = import ../packages.nix {
-    inherit pkgs;
-    releasesFile = cfg.releasesLockFile;
-  };
+  custom = import ../packages.nix { inherit pkgs; };
 in {
   imports = [ ./shell.nix ./dev.nix ./agents.nix ./gui.nix ];
 
@@ -14,10 +11,10 @@ in {
       default = "${config.home.homeDirectory}/dotfiles";
       description = "Location of the dotfiles checkout.";
     };
-    releasesLockFile = lib.mkOption {
-      type = lib.types.path;
-      default = ../releases.json;
-      description = "Optional local release lock file overriding nix/releases.json.";
+    miseLockFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.path;
+      default = null;
+      description = "Optional fleet mise.lock file deployed to ~/.config/mise/mise.lock.";
     };
     fleetDir = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
@@ -40,7 +37,11 @@ in {
 
   config = {
     xdg.enable = true;
-    xdg.configFile = lib.mkIf (cfg.fleetDir != null) {
+    xdg.configFile = {
+      "mise/config.toml".source = ../../config/mise/config.toml;
+    } // lib.optionalAttrs (cfg.miseLockFile != null) {
+      "mise/mise.lock".source = cfg.miseLockFile;
+    } // lib.optionalAttrs (cfg.fleetDir != null) {
       "nix/fleet-dir".text = "${cfg.fleetDir}\n";
     };
     programs.home-manager.enable = true;
@@ -48,11 +49,12 @@ in {
     # bin/update holds nixpkgs-unstable on a 24h cooldown while tracking Home Manager master,
     # so version strings can briefly diverge around NixOS release branch-offs.
     home.enableNixpkgsReleaseCheck = false;
-    programs.jujutsu.package = custom.jj;
+    # jj is installed via mise; keep Home Manager managing only its config.
+    programs.jujutsu.package = null;
     home.packages = with pkgs; [
-      _1password-cli bun cargo-binstall cargo-nextest cargo-sweep curl delta eza fd gh git jq just neovim
+      _1password-cli bun cargo-binstall cargo-nextest cargo-sweep curl delta eza fd gh git jq just mise neovim
       nodejs ripgrep ripgrep-all rustup shellcheck tig tokei trash-cli uv zstd
-      custom.jcw custom.lavish-axi custom.polytoken
+      custom.lavish-axi
     ];
     home.sessionVariables = {
       EDITOR = "nvim";
@@ -60,11 +62,13 @@ in {
       LAVISH_AXI_HOST = "127.0.0.1";
       LAVISH_AXI_TELEMETRY = "off";
       BUN_INSTALL = "$HOME/.bun";
+      DISABLE_AUTOUPDATER = "1";
     };
     home.sessionPath = [
       "${config.dotfiles.repoDir}/bin"
       "${config.home.profileDirectory}/bin"
       "/nix/var/nix/profiles/default/bin"
+      "${config.home.homeDirectory}/.local/share/mise/shims"
       "${config.home.homeDirectory}/.local/bin"
       "${config.home.homeDirectory}/.cargo/bin"
       "${config.home.homeDirectory}/.bun/bin"

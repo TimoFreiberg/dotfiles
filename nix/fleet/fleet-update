@@ -7,7 +7,7 @@ set -euo pipefail
 #
 # Modes:
 #   fleet-update                     Manual full update (cooldown + switch all reachable hosts)
-#   fleet-update --fast              Fast-lane: bump fastLaneInputs + releases.lock.json, build, switch HM
+#   fleet-update --fast              Fast-lane: bump fastLaneInputs + mise.lock, build, switch HM
 #   fleet-update --nightly           Autonomous: cooldown -> build -> diff -> LLM vet -> switch or Rex alert
 #   fleet-update --wake              Send Wake-on-LAN magic packets to configured sleeping hosts first
 #   fleet-update --no-vet            Skip LLM vetting
@@ -25,8 +25,9 @@ while [ -L "$_src" ]; do
 done
 SCRIPT_DIR="$(cd -- "$(dirname -- "$_src")" && pwd -P)"
 unset _src _dir
-UPDATE_RELEASES_BIN="$(cd -- "$SCRIPT_DIR/.." && pwd -P)/update-releases"
+MISE_CONFIG_SRC="$(cd -- "$SCRIPT_DIR/../.." && pwd -P)/config/mise/config.toml"
 UPDATE_AGENT_CLIS_BIN="$(cd -- "$SCRIPT_DIR/../.." && pwd -P)/scripts/update-agent-clis"
+export PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
 STATE_ROOT="${XDG_STATE_HOME:-$HOME/.local/state}/fleet-update"
 LOCK_DIR="$STATE_ROOT/lock"
 
@@ -133,8 +134,8 @@ restore_locks() {
   fi
   if [ "$LOCKS_SAVED" = "1" ] && [ -n "$tmp_work" ] && [ -f "$tmp_work/orig.flake.lock" ]; then
     cp "$tmp_work/orig.flake.lock" "$REPO_DIR/flake.lock"
-    if [ -f "$tmp_work/orig.releases.lock.json" ]; then
-      cp "$tmp_work/orig.releases.lock.json" "$REPO_DIR/releases.lock.json"
+    if [ -f "$tmp_work/orig.mise.lock" ]; then
+      cp "$tmp_work/orig.mise.lock" "$REPO_DIR/mise.lock"
     fi
     LOCKS_SAVED=0
   fi
@@ -258,7 +259,7 @@ hold_and_alert() {
   mkdir -p "$held_dir"
 
   cp "$REPO_DIR/flake.lock" "$held_dir/flake.lock"
-  [ -f "$REPO_DIR/releases.lock.json" ] && cp "$REPO_DIR/releases.lock.json" "$held_dir/releases.lock.json"
+  [ -f "$REPO_DIR/mise.lock" ] && cp "$REPO_DIR/mise.lock" "$held_dir/mise.lock"
   [ -n "$diff_path" ] && [ -f "$diff_path" ] && cp "$diff_path" "$held_dir/diff.txt"
   printf '%s\n' "$report_body" >"$held_dir/report.txt"
   jq -n --arg k "$kind" --arg s "$summary" --argjson ca "$can_apply" --arg rd "$REPO_DIR" \
@@ -295,12 +296,12 @@ fail_step() {
 
 commit_and_push_fleet() {
   local msg="$1"
-  local flake_lock releases_lock
+  local flake_lock mise_lock
   flake_lock="$(rel_path "flake.lock")"
-  releases_lock="$(rel_path "releases.lock.json")"
+  mise_lock="$(rel_path "mise.lock")"
 
   local lock_files=("$flake_lock")
-  [ -f "$REPO_DIR/releases.lock.json" ] && lock_files+=("$releases_lock")
+  [ -f "$REPO_DIR/mise.lock" ] && lock_files+=("$mise_lock")
 
   if [ -z "$(git -C "$GIT_ROOT" status --porcelain -- "${lock_files[@]}")" ]; then
     LOCKS_COMMITTED=1
@@ -444,8 +445,77 @@ run_step() {
   fi
 }
 
+update_mise_lock() {
+  if [ ! -f "$MISE_CONFIG_SRC" ] || ! command -v mise >/dev/null 2>&1; then
+    return 0
+  fi
+  local platforms stage
+  platforms="$(jq -r '
+    if (.policy.misePlatforms // null) != null then
+      (.policy.misePlatforms | join(","))
+    else
+      ([.hosts[]? | select(.enabled != false) | .system // empty |
+        if . == "aarch64-darwin" then "macos-arm64"
+        elif . == "x86_64-darwin" then "macos-x64"
+        elif . == "x86_64-linux" then "linux-x64"
+        elif . == "aarch64-linux" then "linux-arm64"
+        else empty end
+      ] + ["macos-arm64", "linux-x64", "linux-arm64"] | unique | join(","))
+    end
+  ' "$FLEET_JSON")"
+
+  stage="$tmp_work/mise-lock-stage"
+  rm -rf "$stage"
+  mkdir -p "$stage"
+  cp "$MISE_CONFIG_SRC" "$stage/mise.toml"
+  [ -f "$REPO_DIR/mise.lock" ] && cp "$REPO_DIR/mise.lock" "$stage/mise.lock"
+  local empty_global="$tmp_work/empty-global.toml"
+  : >"$empty_global"
+
+  (
+    cd "$stage"
+    MISE_GLOBAL_CONFIG_FILE="$empty_global" mise trust "$stage/mise.toml" >/dev/null
+    MISE_GLOBAL_CONFIG_FILE="$empty_global" mise lock --bump --platform "$platforms"
+  ) || return $?
+  cp "$stage/mise.lock" "$REPO_DIR/mise.lock"
+}
+
+diff_mise_locks() {
+  local old_lock="$1" new_lock="$2"
+  [ -f "$old_lock" ] && [ -f "$new_lock" ] || return 0
+  python3 - "$old_lock" "$new_lock" <<'PY' 2>/dev/null || true
+import sys, tomllib
+from pathlib import Path
+
+def parse(path):
+    data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+    out = {}
+    for name, entries in (data.get("tools") or {}).items():
+        if isinstance(entries, list) and entries:
+            ver = entries[0].get("version", "")
+        elif isinstance(entries, dict):
+            ver = entries.get("version", "")
+        else:
+            ver = ""
+        if ver:
+            out[name] = str(ver)
+    return out
+
+old = parse(sys.argv[1])
+new = parse(sys.argv[2])
+for k in sorted(new):
+    if k not in old:
+        print(f"+ {k}: {new[k]}")
+    elif old[k] != new[k]:
+        print(f"{k}: {old[k]} → {new[k]}")
+for k in sorted(old):
+    if k not in new:
+        print(f"- {k}: {old[k]}")
+PY
+}
+
 print_lock_changes() {
-  local flake_changes rel_changes="" changes
+  local flake_changes mise_changes="" changes
   flake_changes="$(jq -rn \
     --slurpfile old "$tmp_work/orig.flake.lock" \
     --slurpfile new "$REPO_DIR/flake.lock" '
@@ -462,25 +532,11 @@ print_lock_changes() {
     else empty end
   ' 2>/dev/null || true)"
 
-  if [ -f "$tmp_work/orig.releases.lock.json" ] && [ -f "$REPO_DIR/releases.lock.json" ]; then
-    rel_changes="$(jq -rn \
-      --slurpfile old "$tmp_work/orig.releases.lock.json" \
-      --slurpfile new "$REPO_DIR/releases.lock.json" '
-      ($old[0] // {}) as $o |
-      ($new[0] // {}) as $n |
-      ($n | to_entries[]) |
-      .key as $k |
-      ($o[$k].version // "") as $ov |
-      (.value.version // "") as $nv |
-      if $ov == "" then
-        "+ \($k): \($nv)"
-      elif $ov != $nv then
-        "\($k): \($ov) → \($nv)"
-      else empty end
-    ' 2>/dev/null || true)"
+  if [ -f "$tmp_work/orig.mise.lock" ] && [ -f "$REPO_DIR/mise.lock" ]; then
+    mise_changes="$(diff_mise_locks "$tmp_work/orig.mise.lock" "$REPO_DIR/mise.lock")"
   fi
 
-  changes="$(printf '%s\n%s\n' "$flake_changes" "$rel_changes" | sed '/^$/d')"
+  changes="$(printf '%s\n%s\n' "$flake_changes" "$mise_changes" | sed '/^$/d')"
   if [ -n "$changes" ]; then
     echo "Inputs:"
     printf '%s\n' "$changes" | sed 's/^/  /'
@@ -569,6 +625,25 @@ deploy_local_mac() {
     brew cleanup || true
   fi
 
+  if command -v mise >/dev/null 2>&1 && [ -f "$HOME/.config/mise/config.toml" ]; then
+    echo "  Syncing mise tools..."
+    local mise_flags=()
+    [ -f "$HOME/.config/mise/mise.lock" ] && mise_flags+=(--locked)
+    if [ "$VERBOSE" = "1" ]; then
+      mise install "${mise_flags[@]}" || echo "  ⚠ mise install had errors" >&2
+    else
+      local mise_log="$tmp_work/local-mise.log"
+      if ! mise install "${mise_flags[@]}" >"$mise_log" 2>&1; then
+        echo "  ⚠ mise install had errors:" >&2
+        tail -n 20 "$mise_log" >&2
+      fi
+    fi
+    if command -v jj >/dev/null 2>&1; then
+      mkdir -p "$HOME/.config/fish/completions"
+      jj util completion fish >"$HOME/.config/fish/completions/jj.fish" 2>/dev/null || true
+    fi
+  fi
+
   if [ -x "$UPDATE_AGENT_CLIS_BIN" ]; then
     echo "  Updating agent CLIs..."
     if [ "$VERBOSE" = "1" ]; then
@@ -647,7 +722,7 @@ deploy_remote_hosts() {
         "$repo_url" "$remote_repo_dir" "$subdir" "$kind" "$hm_cfg" "$nixos_cfg" "$nixos_migrated" "$MODE" "$VERBOSE" "$pt_symlinks")" \
         >"$host_log" 2>&1 <<'EOF'
 set -euo pipefail
-export PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH"
+export PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
 repo_url="$1"; remote_repo_dir="$2"; subdir="$3"; kind="$4"; hm_cfg="$5"
 nixos_cfg="$6"; nixos_migrated="$7"; mode="$8"; verbose="$9"; pt_symlinks="${10}"
 
@@ -790,6 +865,25 @@ if [ -n "$hm_cfg" ]; then
   fi
 fi
 
+if command -v mise >/dev/null 2>&1 && [ -f "$HOME/.config/mise/config.toml" ]; then
+  mise_flags=()
+  [ -f "$HOME/.config/mise/mise.lock" ] && mise_flags+=(--locked)
+  if [ "$verbose" = "1" ]; then
+    mise install "${mise_flags[@]}" || echo "  ⚠ mise install had errors" >&2
+  else
+    mise_log="$(mktemp)"
+    if ! mise install "${mise_flags[@]}" >"$mise_log" 2>&1; then
+      echo "  ⚠ mise install had errors:" >&2
+      tail -n 20 "$mise_log" >&2
+    fi
+    rm -f "$mise_log"
+  fi
+  if command -v jj >/dev/null 2>&1; then
+    mkdir -p "$HOME/.config/fish/completions"
+    jj util completion fish >"$HOME/.config/fish/completions/jj.fish" 2>/dev/null || true
+  fi
+fi
+
 if [ -x "$HOME/dotfiles/scripts/update-agent-clis" ]; then
   if [ "$verbose" = "1" ]; then
     "$HOME/dotfiles/scripts/update-agent-clis" || echo "  ⚠ agent CLI update had errors" >&2
@@ -863,7 +957,7 @@ tmp_work="$(mktemp -d)"
 
 save_locks() {
   cp "$REPO_DIR/flake.lock" "$tmp_work/orig.flake.lock"
-  [ -f "$REPO_DIR/releases.lock.json" ] && cp "$REPO_DIR/releases.lock.json" "$tmp_work/orig.releases.lock.json"
+  [ -f "$REPO_DIR/mise.lock" ] && cp "$REPO_DIR/mise.lock" "$tmp_work/orig.mise.lock"
   LOCKS_SAVED=1
 }
 
@@ -886,7 +980,7 @@ if [ "$MODE" = "apply-held" ]; then
     exit 1
   fi
   cp "$APPLY_HELD_DIR/flake.lock" "$REPO_DIR/flake.lock"
-  [ -f "$APPLY_HELD_DIR/releases.lock.json" ] && cp "$APPLY_HELD_DIR/releases.lock.json" "$REPO_DIR/releases.lock.json"
+  [ -f "$APPLY_HELD_DIR/mise.lock" ] && cp "$APPLY_HELD_DIR/mise.lock" "$REPO_DIR/mise.lock"
   run_step "$CONTROL_PLANE Home Manager build failed" "$tmp_work/build.log" \
     nix build "path:$REPO_DIR#homeConfigurations.$CONTROL_PLANE.activationPackage" --no-link
   if ! eval_remote_hosts "$tmp_work/eval.log"; then
@@ -904,9 +998,9 @@ if [ "$MODE" = "fast" ]; then
   echo "=== Fleet Fast-Lane Update ==="
   save_locks
   fast_releases="$(jq -r 'if .policy.fastLaneReleases == false then "0" else "1" end' "$FLEET_JSON")"
-  if [ "$fast_releases" = "1" ] && [ -f "$REPO_DIR/releases.lock.json" ]; then
-    run_step "update-releases failed" "$tmp_work/releases.log" \
-      "$UPDATE_RELEASES_BIN" "$REPO_DIR/releases.lock.json"
+  if [ "$fast_releases" = "1" ] && [ -f "$REPO_DIR/mise.lock" ]; then
+    run_step "mise lock failed" "$tmp_work/mise-lock.log" \
+      update_mise_lock
   fi
   read_input_list '(.policy.fastLaneInputs // ["dotfiles"])[]'
   if [ "${#INPUT_LIST[@]}" -gt 0 ]; then
@@ -930,11 +1024,11 @@ fi
 echo "=== Fleet Update ($MODE) ==="
 save_locks
 
-# 1. Refresh release pins + non-nixpkgs inputs
+# 1. Refresh mise lockfile + non-nixpkgs inputs
 step_log="$tmp_work/step.log"
-if [ -f "$REPO_DIR/releases.lock.json" ]; then
-  if ! "$UPDATE_RELEASES_BIN" "$REPO_DIR/releases.lock.json" >"$step_log" 2>&1; then
-    fail_step "update-releases failed" "$step_log"
+if [ -f "$REPO_DIR/mise.lock" ]; then
+  if ! update_mise_lock >"$step_log" 2>&1; then
+    fail_step "mise lock failed" "$step_log"
   fi
 fi
 read_input_list '(.policy.fullInputs // ["dotfiles", "home-manager"])[]'
@@ -961,12 +1055,18 @@ if ! eval_remote_hosts "$build_log"; then
   fail_step "Remote host evaluation failed" "$build_log"
 fi
 
-# 4. Compute closure diff + brew outdated (update brew index first so vetted == upgraded)
+# 4. Compute closure diff + mise lock diff + brew outdated (update brew index first so vetted == upgraded)
 diff_file="$tmp_work/diff.txt"
 if [ -n "$before_gen" ]; then
   nix store diff-closures "$before_gen" "$tmp_work/result" >"$diff_file" 2>&1 || true
 else
   touch "$diff_file"
+fi
+if [ -f "$tmp_work/orig.mise.lock" ] && [ -f "$REPO_DIR/mise.lock" ]; then
+  mise_diff="$(diff_mise_locks "$tmp_work/orig.mise.lock" "$REPO_DIR/mise.lock")"
+  if [ -n "$mise_diff" ]; then
+    printf '\n## Mise Tools\n%s\n' "$mise_diff" >>"$diff_file"
+  fi
 fi
 
 brew_file="$tmp_work/brew.txt"

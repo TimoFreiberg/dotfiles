@@ -5,7 +5,7 @@ lint: lint-sh lint-fish
 
 # Shellcheck bash/sh scripts
 lint-sh:
-    shellcheck bin/herdr-polytoken bin/jj-linearize nix/update-releases
+    shellcheck bin/herdr-polytoken bin/jj-linearize scripts/update-agent-clis
 
 # Check fish function formatting
 lint-fish:

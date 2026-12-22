@@ -207,14 +207,6 @@ if type -q nix
         set nix_ok 0
     end
 
-    if test $nix_ok -eq 1
-        echo "  Updating GitHub release pins..."
-        "$HOME/dotfiles/nix/update-releases" "$local_nix_dir/releases.lock.json"; or begin
-            echo "  ⚠ release pin update failed (exit $status)"
-            set nix_ok 0
-        end
-    end
-
     # Refresh the dotfiles Git input and home-manager
     # without advancing nixpkgs past the 24h cooldown below.
     if test $nix_ok -eq 1
@@ -297,8 +289,16 @@ nvim +PlugClean +PlugInstall +PlugUpdate +qall; or begin
     set had_errors 1
 end
 
+if type -q mise; and test -f "$HOME/.config/mise/config.toml"
+    echo "  Updating mise tools (claude, codex, jj, jcw, polytoken)..."
+    mise upgrade --bump; or begin
+        echo "  ⚠ mise upgrade failed (exit $status)"
+        set had_errors 1
+    end
+end
+
 if test -x "$HOME/dotfiles/scripts/update-agent-clis"
-    echo "  Updating agent CLIs (claude, codex, agy)..."
+    echo "  Updating agent CLIs (agy)..."
     "$HOME/dotfiles/scripts/update-agent-clis"; or begin
         echo "  ⚠ agent CLI update failed (exit $status)"
         set had_errors 1
@@ -313,7 +313,7 @@ echo "────────────────────────�
 
 set -l tools_to_check \
     agy atuin bat bun cargo cargo-binstall cargo-nextest cargo-sweep claude codex \
-    curl direnv eza fd fish fzf gh git home-manager jcw jj just lavish-axi nix nvim polytoken rg \
+    curl direnv eza fd fish fzf gh git home-manager jcw jj just lavish-axi mise nix nvim polytoken rg \
     rustc rustup shellcheck ssh starship tig tmux tokei trash uv zoxide zstd
 
 if test (uname -s) = Darwin

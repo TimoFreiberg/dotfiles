@@ -75,6 +75,9 @@ in
     };
     interactiveShellInit = ''
       bind \cz toggle_fg
+      if command -q mise
+        mise activate fish | source
+      end
     '';
     shellInit = ''
       # macOS path_helper pushes system paths ahead of inherited PATH entries in login shells, so move sessionPath back to the front.

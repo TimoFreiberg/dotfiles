@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Install (via official installers) and update the claude, codex, and agy CLIs
-# under $HOME/.local/bin.
+# Install (via official installer) and update the agy CLI under $HOME/.local/bin.
+# (claude and codex are managed by mise via config/mise/config.toml.)
 #
 # Usage:
-#   update-agent-clis                Install if missing, otherwise run `<tool> update`
-#   update-agent-clis --install-only Install missing CLIs only (used by Home Manager activation)
+#   update-agent-clis                Install agy if missing, otherwise run `agy update`
+#   update-agent-clis --install-only Install agy if missing only (used by Home Manager activation)
 
 INSTALL_ONLY=0
 if [ "${1:-}" = "--install-only" ]; then
@@ -16,42 +16,11 @@ fi
 export PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH"
 mkdir -p "$HOME/.local/bin"
 
-had_errors=0
-
-install_tool() {
-  local tool="$1"
-  echo "  Installing $tool via official installer..."
-  case "$tool" in
-    claude)
-      curl -fsSL https://claude.ai/install.sh | bash
-      ;;
-    codex)
-      CODEX_NON_INTERACTIVE=true sh -c 'curl -fsSL https://chatgpt.com/codex/install.sh | sh'
-      ;;
-    agy)
-      curl -fsSL https://antigravity.google/cli/install.sh | bash
-      ;;
-    *)
-      echo "  ⚠ Unknown agent CLI: $tool" >&2
-      return 1
-      ;;
-  esac
-}
-
-for tool in claude codex agy; do
-  bin="$HOME/.local/bin/$tool"
-  if [ ! -x "$bin" ]; then
-    if ! install_tool "$tool"; then
-      echo "  ⚠ $tool install failed" >&2
-      had_errors=1
-    fi
-  elif [ "$INSTALL_ONLY" -eq 0 ]; then
-    echo "  Updating $tool..."
-    if ! "$bin" update; then
-      echo "  ⚠ $tool update failed" >&2
-      had_errors=1
-    fi
-  fi
-done
-
-exit "$had_errors"
+bin="$HOME/.local/bin/agy"
+if [ ! -x "$bin" ]; then
+  echo "  Installing agy via official installer..."
+  curl -fsSL https://antigravity.google/cli/install.sh | bash
+elif [ "$INSTALL_ONLY" -eq 0 ]; then
+  echo "  Updating agy..."
+  "$bin" update
+fi

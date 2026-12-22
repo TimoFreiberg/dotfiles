@@ -129,7 +129,7 @@ in {
       StandardOutPath = "${config.home.homeDirectory}/Library/Logs/disk-cleanup.log";
       StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/disk-cleanup.log";
       EnvironmentVariables = {
-        PATH = "/opt/homebrew/bin:/usr/local/bin:${config.home.homeDirectory}/.nix-profile/bin:${config.home.homeDirectory}/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+        PATH = "/opt/homebrew/bin:/usr/local/bin:${config.home.homeDirectory}/.nix-profile/bin:${config.home.homeDirectory}/.local/share/mise/shims:${config.home.homeDirectory}/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
         HOME = config.home.homeDirectory;
       };
     };
@@ -140,7 +140,7 @@ in {
       Type = "oneshot";
       ExecStart = lib.escapeShellArgs [ "${pkgs.python3}/bin/python3" "${cfg.repoDir}/bin/disk-cleanup" ];
       Environment = [
-        "PATH=${config.home.homeDirectory}/.nix-profile/bin:${config.home.homeDirectory}/.local/bin:/nix/var/nix/profiles/default/bin:/usr/local/bin:/usr/bin:/bin"
+        "PATH=${config.home.homeDirectory}/.nix-profile/bin:${config.home.homeDirectory}/.local/share/mise/shims:${config.home.homeDirectory}/.local/bin:/nix/var/nix/profiles/default/bin:/usr/local/bin:/usr/bin:/bin"
       ];
     };
   };

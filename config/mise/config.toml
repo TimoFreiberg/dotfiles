@@ -1,0 +1,18 @@
+[settings]
+lockfile = true
+minimum_release_age = "24h"
+
+[tools]
+claude = { version = "latest", minimum_release_age = "0s" }
+codex = { version = "latest", minimum_release_age = "0s" }
+jj = { version = "latest", minimum_release_age = "24h" }
+"github:TimoFreiberg/jj-conflict-workspace" = { version = "latest", minimum_release_age = "0s" }
+
+[tools."http:polytoken"]
+version = "latest"
+bin = "polytoken"
+url = 'https://dl.polytoken.dev/{{ version }}/{{ os() }}-{{ arch(x64="amd64") }}/polytoken'
+version_list_url = "https://dl.polytoken.dev/channels.json"
+version_json_path = ".channels.latest"
+checksum_url = 'https://dl.polytoken.dev/{{ version }}/SHA256SUMS.{{ os() }}'
+checksum_expr = '"sha256:" + split(filter(split(body, "\n"), { # endsWith (" " + os + "-" + (arch == "x64" ? "amd64" : arch) + "/polytoken") })[0], " ")[0]'
