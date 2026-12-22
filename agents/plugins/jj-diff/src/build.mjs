@@ -884,11 +884,18 @@ tr.diff-line:hover .add-cmt { display: inline-block; }
   pointer-events: none;
   overflow: hidden;
   white-space: nowrap;
-  background: var(--bg-ter);
+  /* Guarantee alpha=1 even when host --color-background-tertiary is semi-transparent */
+  background-color: #171a20;
+  background-image:
+    linear-gradient(var(--bg-ter), var(--bg-ter)),
+    linear-gradient(var(--bg), var(--bg));
   color: var(--fg);
   border: 1px solid var(--border);
   border-radius: 6px;
   box-shadow: 4px 4px 16px rgba(0, 0, 0, 0.32);
+}
+html.light .path-hover-ghost {
+  background-color: #f6f8fa;
 }
 .path-hover-ghost.is-sidebar-row {
   display: flex;
