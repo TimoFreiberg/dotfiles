@@ -265,7 +265,7 @@ registerAppTool(
   }
 );
 
-const DraftCommentSchema = z.object({
+const ReviewItemSchema = z.object({
   id: z.string(),
   viewId: z.string(),
   commitId: z.string(),
@@ -275,14 +275,16 @@ const DraftCommentSchema = z.object({
   startLine: z.number().optional(),
   body: z.string(),
   codePreview: z.string(),
+  status: z.enum(["draft", "attached", "sent"]).default("draft"),
+  sentAt: z.number().optional(),
 });
 
 registerAppTool(
   server,
   "get_draft_comments",
   {
-    title: "Get draft review comments",
-    description: "App-only tool that fetches persisted draft comments for a resolved diff key.",
+    title: "Get review items",
+    description: "App-only tool that fetches persisted review items for a resolved diff key.",
     inputSchema: {
       draftKey: z.string(),
     },
@@ -295,7 +297,7 @@ registerAppTool(
   async ({ draftKey }) => {
     const comments = draftStore.get(draftKey) || [];
     return {
-      content: [{ type: "text", text: `Loaded ${comments.length} draft comment(s)` }],
+      content: [{ type: "text", text: `Loaded ${comments.length} review item(s)` }],
       structuredContent: { draftKey, comments },
     };
   }
@@ -307,11 +309,11 @@ registerAppTool(
   server,
   "save_draft_comments",
   {
-    title: "Save draft review comments",
-    description: "App-only tool that persists draft comments in server memory keyed by resolved revisions.",
+    title: "Save review items",
+    description: "App-only tool that persists review items in server memory keyed by resolved revisions.",
     inputSchema: {
       draftKey: z.string(),
-      comments: z.array(DraftCommentSchema),
+      comments: z.array(ReviewItemSchema),
     },
     _meta: {
       ui: {
@@ -330,7 +332,7 @@ registerAppTool(
       }
     }
     return {
-      content: [{ type: "text", text: `Saved ${comments.length} draft comment(s)` }],
+      content: [{ type: "text", text: `Saved ${comments.length} review item(s)` }],
       structuredContent: { count: comments.length },
     };
   }
@@ -338,13 +340,15 @@ registerAppTool(
 
 registerAppTool(
   server,
-  "remove_draft_comments",
+  "mark_items_status",
   {
-    title: "Remove specific draft comments",
-    description: "App-only tool that atomically removes submitted comment IDs without clobbering newer drafts.",
+    title: "Update status of specific review items",
+    description: "App-only tool that atomically transitions specific item IDs (e.g. draft -> sent or attached) without clobbering newer drafts.",
     inputSchema: {
       draftKey: z.string(),
-      commentIds: z.array(z.string()),
+      itemIds: z.array(z.string()),
+      status: z.enum(["draft", "attached", "sent"]),
+      sentAt: z.number().optional(),
     },
     _meta: {
       ui: {
@@ -352,15 +356,20 @@ registerAppTool(
       },
     },
   },
-  async ({ draftKey, commentIds }) => {
-    const idSet = new Set(commentIds);
+  async ({ draftKey, itemIds, status, sentAt }) => {
+    const idSet = new Set(itemIds);
     const existing = draftStore.get(draftKey) || [];
-    const remaining = existing.filter((c) => !idSet.has(c.id));
-    if (remaining.length === 0) draftStore.delete(draftKey);
-    else draftStore.set(draftKey, remaining);
+    let updated = 0;
+    const next = existing.map((item) => {
+      if (!idSet.has(item.id)) return item;
+      updated++;
+      return { ...item, status, ...(sentAt ? { sentAt } : {}) };
+    });
+    if (next.length === 0) draftStore.delete(draftKey);
+    else draftStore.set(draftKey, next);
     return {
-      content: [{ type: "text", text: `Removed ${existing.length - remaining.length} draft comment(s)` }],
-      structuredContent: { remaining: remaining.length },
+      content: [{ type: "text", text: `Marked ${updated} item(s) as ${status}` }],
+      structuredContent: { updated, total: next.length },
     };
   }
 );

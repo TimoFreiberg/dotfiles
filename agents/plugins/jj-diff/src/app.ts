@@ -22,7 +22,9 @@ interface DiffSummary {
   deletions: number;
 }
 
-interface ReviewComment {
+type ItemStatus = "draft" | "attached" | "sent";
+
+interface ReviewItem {
   id: string;
   viewId: string;
   commitId: string;
@@ -30,18 +32,10 @@ interface ReviewComment {
   side: "old" | "new";
   line: number;
   startLine?: number;
-  body: string;
+  body: string; // "" for bare quote, non-empty for comment
   codePreview: string;
-}
-
-interface QuotedSnippet {
-  id: string;
-  file: string;
-  side: "old" | "new";
-  startLine: number;
-  endLine: number;
-  commitId: string;
-  text: string;
+  status: ItemStatus;
+  sentAt?: number;
 }
 
 interface PendingSelection {
@@ -96,23 +90,22 @@ const MAX_CLIENT_VIEWS = 6;
 let session: DiffSession | null = null;
 let sessionGen = 0;
 let viewReqGen = 0;
-let draftGen = 0;
 let activeViewId = "all";
 let layoutMode: "unified" | "split" = "unified";
 const viewCache = new Map<string, DiffView>();
 const viewedFiles = new Set<string>(); // keyed by `${viewId}:${path}`
-let comments: ReviewComment[] = [];
-let quotes: QuotedSnippet[] = [];
+let items: ReviewItem[] = [];
+let reviewNote = "";
+let trayOpen = false;
+let showSentInline = false;
 let pendingSel: PendingSelection | null = null;
 let canMessage = false;
 let canUpdateContext = false;
-let contextAttached = false;
 let inFlightSend = false;
 let reviewError = "";
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let lastToolArgs: { repo?: string; range?: string; from?: string; to?: string } = {};
 let saveChain: Promise<void> = Promise.resolve();
-let contextChain: Promise<void> = Promise.resolve();
 
 const root = document.getElementById("app")!;
 
@@ -132,6 +125,19 @@ function applyTheme(theme?: string) {
 
 function shortRange(range: string): string {
   return range.length > 24 ? `${range.slice(0, 21)}…` : range;
+}
+
+function formatLineSpan(startLine: number | undefined, line: number): string {
+  return startLine && startLine !== line ? `L${startLine}–L${line}` : `L${line}`;
+}
+
+function formatTime(ts?: number): string {
+  if (!ts) return "";
+  try {
+    return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return "";
+  }
 }
 
 function showToast(msg: string) {
@@ -170,89 +176,7 @@ function observeTopChrome() {
   syncStickyOffsets();
 }
 
-function formatLineSpan(startLine: number | undefined, line: number): string {
-  return startLine && startLine !== line ? `L${startLine}–L${line}` : `L${line}`;
-}
-
-function buildQuoteBlock(q: QuotedSnippet, repoName: string, range: string) {
-  const span = formatLineSpan(q.startLine, q.endLine);
-  const revLabel = q.commitId ? `commit ${q.commitId.slice(0, 12)}` : `range ${range}`;
-  return {
-    type: "text" as const,
-    text: `Quoted from ${q.file} (${q.side} ${span}, ${revLabel}) in ${repoName}:\n\`\`\`\n${q.text}\n\`\`\``,
-    _meta: {
-      "com.google.antigravity/ui": {
-        label: `Quote ${q.file.split("/").pop()}:${span}`,
-      },
-    },
-  };
-}
-
-function buildCommentBlock(c: ReviewComment, repoName: string, range: string) {
-  const span = formatLineSpan(c.startLine, c.line);
-  const revLabel = c.commitId ? `commit ${c.commitId.slice(0, 12)}` : `range ${range}`;
-  return {
-    type: "text" as const,
-    text: `Review comment on ${c.file} (${c.side} ${span}, ${revLabel}) in ${repoName}:\n${c.codePreview ? `> ${c.codePreview.replace(/\n/g, "\n> ")}\n\n` : ""}${c.body}`,
-    _meta: {
-      "com.google.antigravity/ui": {
-        label: `${c.file.split("/").pop()}:${span}`,
-      },
-    },
-  };
-}
-
-function syncQuotesAndCommentsContext(includeComments: boolean) {
-  if (!canUpdateContext || !session) return Promise.resolve();
-  const origSessionGen = sessionGen;
-  const origDraftGen = draftGen;
-  const origSession = session;
-  const qSnap = [...quotes];
-  const cSnap = includeComments ? [...comments] : [];
-  contextChain = contextChain.then(async () => {
-    if (origSessionGen !== sessionGen || origDraftGen !== draftGen) return;
-    try {
-      const blocks = [
-        ...qSnap.map((q) => buildQuoteBlock(q, origSession.repoName, origSession.range)),
-        ...cSnap.map((c) => buildCommentBlock(c, origSession.repoName, origSession.range)),
-      ];
-      await app.updateModelContext({ content: blocks });
-      if (origSessionGen === sessionGen && origDraftGen === draftGen) {
-        contextAttached = includeComments && cSnap.length > 0;
-      }
-    } catch (err: any) {
-      if (origSessionGen === sessionGen) {
-        contextAttached = false;
-        reviewError = `Attach failed: ${String(err?.message || err)}`;
-      }
-    }
-    if (origSessionGen === sessionGen) renderReviewBar();
-  });
-  return contextChain;
-}
-
-function clearHostContextIfAttached() {
-  if (!contextAttached && quotes.length === 0) return Promise.resolve();
-  contextAttached = false;
-  if (!canUpdateContext) return Promise.resolve();
-  const origSessionGen = sessionGen;
-  const origSession = session;
-  const qSnap = [...quotes];
-  contextChain = contextChain.then(async () => {
-    try {
-      const blocks =
-        origSessionGen === sessionGen && origSession
-          ? qSnap.map((q) => buildQuoteBlock(q, origSession.repoName, origSession.range))
-          : [];
-      await app.updateModelContext({ content: blocks });
-    } catch {
-      // Best-effort clear
-    }
-  });
-  return contextChain;
-}
-
-function persistDraftsFor(targetKey: string, snapshot: ReviewComment[]) {
+function persistItemsFor(targetKey: string, snapshot: ReviewItem[]) {
   saveChain = saveChain.then(async () => {
     try {
       const res = await app.callServerTool({
@@ -260,35 +184,90 @@ function persistDraftsFor(targetKey: string, snapshot: ReviewComment[]) {
         arguments: { draftKey: targetKey, comments: snapshot },
       });
       if (res.isError) {
-        showToast("Warning: failed to persist draft comments.");
+        showToast("Warning: failed to persist review items.");
       }
     } catch {
-      showToast("Warning: failed to persist draft comments.");
+      showToast("Warning: failed to persist review items.");
     }
   });
   return saveChain;
 }
 
-function removeDraftsFor(targetKey: string, commentIds: string[]) {
+function persistItems() {
+  if (!session) return Promise.resolve();
+  return persistItemsFor(session.draftKey, [...items]);
+}
+
+function markItemsStatusFor(targetKey: string, itemIds: string[], status: ItemStatus, sentAt?: number) {
   saveChain = saveChain.then(async () => {
     try {
       const res = await app.callServerTool({
-        name: "remove_draft_comments",
-        arguments: { draftKey: targetKey, commentIds },
+        name: "mark_items_status",
+        arguments: { draftKey: targetKey, itemIds, status, ...(sentAt ? { sentAt } : {}) },
       });
       if (res.isError) {
-        showToast("Warning: failed to clear submitted drafts.");
+        showToast("Warning: failed to update review item status.");
       }
     } catch {
-      showToast("Warning: failed to clear submitted drafts.");
+      showToast("Warning: failed to update review item status.");
     }
   });
   return saveChain;
 }
 
-function persistDrafts() {
-  if (!session) return Promise.resolve();
-  return persistDraftsFor(session.draftKey, [...comments]);
+function formatReviewMarkdown(
+  targetSession: DiffSession,
+  batch: ReviewItem[],
+  note: string
+): string {
+  const header = `Review feedback on \`${targetSession.repoName}\` (\`${targetSession.range}\`):`;
+  const formattedItems = batch
+    .map((item) => {
+      const span = formatLineSpan(item.startLine, item.line);
+      const revLabel = item.commitId
+        ? `commit \`${item.commitId.slice(0, 12)}\``
+        : `range \`${targetSession.range}\``;
+      const snippet = item.codePreview.trim();
+      const quoteBlock = snippet
+        ? `\n  \`\`\`\n${snippet
+            .split("\n")
+            .map((l) => `  ${l}`)
+            .join("\n")}\n  \`\`\``
+        : "";
+      if (item.body) {
+        return `- **\`${item.file}\`** (${item.side} ${span}, ${revLabel}): ${item.body}${quoteBlock}`;
+      }
+      return `- **\`${item.file}\`** (${item.side} ${span}, ${revLabel}) *(quoted)*:${quoteBlock}`;
+    })
+    .join("\n\n");
+
+  const parts = [header];
+  if (note.trim()) parts.push(note.trim());
+  parts.push(formattedItems);
+  return parts.join("\n\n");
+}
+
+function updateTabBadges() {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    if (item.status !== "draft") continue;
+    counts.set(item.viewId, (counts.get(item.viewId) || 0) + 1);
+  }
+  document.querySelectorAll<HTMLElement>(".view-tab").forEach((tab) => {
+    const vid = tab.dataset.view || "";
+    const count = counts.get(vid) || 0;
+    let badge = tab.querySelector<HTMLElement>(".tab-draft-count");
+    if (count > 0) {
+      if (!badge) {
+        badge = document.createElement("span");
+        badge.className = "tab-draft-count";
+        tab.appendChild(badge);
+      }
+      badge.textContent = String(count);
+    } else if (badge) {
+      badge.remove();
+    }
+  });
 }
 
 function renderLoading(message: string) {
@@ -307,7 +286,8 @@ function renderPicker(
   const defaultMode =
     attempted?.mode ??
     (session?.mode || (lastToolArgs.from && lastToolArgs.to ? "endpoints" : "revset"));
-  const defaultRange = attempted?.range ?? (session?.mode === "revset" ? session.range : lastToolArgs.range) ?? "@-";
+  const defaultRange =
+    attempted?.range ?? (session?.mode === "revset" ? session.range : lastToolArgs.range) ?? "@-";
   const defaultFrom = attempted?.from ?? session?.from ?? lastToolArgs.from ?? "";
   const defaultTo = attempted?.to ?? session?.to ?? lastToolArgs.to ?? "";
 
@@ -426,34 +406,42 @@ async function acceptSession(next: DiffSession | undefined, expectedGen?: number
     renderPicker();
     return;
   }
-  await clearHostContextIfAttached();
-  if (gen !== sessionGen) return;
+
+  const prevDraftCount = items.filter((i) => i.status === "draft").length;
+  const sameDraftKey = session && session.draftKey === next.draftKey;
 
   session = next;
   activeViewId = "all";
   viewReqGen++;
-  draftGen++;
   viewCache.clear();
   viewedFiles.clear();
-  comments = [];
-  quotes = [];
   hideSelectionPopover();
   reviewError = "";
 
-  // Load persisted drafts via app-only tool (keeps show_jj_diff payload small)
-  try {
-    const dRes = await app.callServerTool({
-      name: "get_draft_comments",
-      arguments: { draftKey: next.draftKey },
-    });
-    if (gen !== sessionGen) return;
-    if (dRes.isError) {
-      showToast("Warning: could not restore saved draft comments.");
-    } else if (Array.isArray((dRes.structuredContent as any)?.comments)) {
-      comments = [...((dRes.structuredContent as any).comments as ReviewComment[])];
+  if (!sameDraftKey) {
+    if (prevDraftCount > 0) {
+      showToast(`Diff updated — ${prevDraftCount} unsent draft(s) kept on previous revision.`);
     }
-  } catch {
-    if (gen === sessionGen) showToast("Warning: could not restore saved draft comments.");
+    items = [];
+    reviewNote = "";
+    trayOpen = false;
+    try {
+      const dRes = await app.callServerTool({
+        name: "get_draft_comments",
+        arguments: { draftKey: next.draftKey },
+      });
+      if (gen !== sessionGen) return;
+      if (dRes.isError) {
+        showToast("Warning: could not restore saved review items.");
+      } else if (Array.isArray((dRes.structuredContent as any)?.comments)) {
+        items = ((dRes.structuredContent as any).comments as ReviewItem[]).map((c) => ({
+          ...c,
+          status: c.status || "draft",
+        }));
+      }
+    } catch {
+      if (gen === sessionGen) showToast("Warning: could not restore saved review items.");
+    }
   }
   if (gen !== sessionGen) return;
   await renderShellAndLoadView("all");
@@ -462,90 +450,199 @@ async function acceptSession(next: DiffSession | undefined, expectedGen?: number
 function renderReviewBar() {
   const bar = document.getElementById("review-bar");
   if (!bar) return;
-  if (comments.length === 0 && quotes.length === 0 && !reviewError) {
+
+  const drafts = items.filter((i) => i.status === "draft");
+  const attached = items.filter((i) => i.status === "attached");
+  const sent = items.filter((i) => i.status === "sent");
+
+  if (drafts.length === 0 && attached.length === 0 && sent.length === 0 && !reviewError) {
     bar.classList.add("hidden");
+    trayOpen = false;
+    updateTabBadges();
     syncStickyOffsets();
     return;
   }
   bar.classList.remove("hidden");
 
-  const summaryParts: string[] = [];
-  if (comments.length > 0) {
-    summaryParts.push(`${comments.length} ${comments.length === 1 ? "comment" : "comments"}`);
-  }
-  if (quotes.length > 0) {
-    summaryParts.push(`${quotes.length} ${quotes.length === 1 ? "quote" : "quotes"} attached`);
-  }
+  const otherTabDrafts = drafts.filter((i) => i.viewId !== activeViewId).length;
+  const draftLabel =
+    drafts.length === 0
+      ? "0 drafts"
+      : `${drafts.length} ${drafts.length === 1 ? "draft" : "drafts"}${otherTabDrafts > 0 ? ` (${otherTabDrafts} in other tabs)` : ""}`;
 
-  const attachBtn =
-    canUpdateContext && comments.length > 0
-      ? `<button type="button" id="btn-attach-ctx" class="btn"${inFlightSend ? " disabled" : ""}>${contextAttached ? "Attached to next message ✓" : "Attach to next message"}</button>`
+  const primaryRow =
+    drafts.length > 0 || reviewError
+      ? `<div class="review-bar-inner">
+           <div class="review-left">
+             ${
+               drafts.length > 0
+                 ? `<button type="button" id="btn-toggle-tray" class="btn-pill-count">${esc(draftLabel)} ${trayOpen ? "▴" : "▾"}</button>`
+                 : ""
+             }
+             ${
+               drafts.length > 0
+                 ? `<input id="review-note-input" type="text" class="review-note-input" value="${esc(reviewNote)}" placeholder="Optional framing note… (⌘↵ to send)"${inFlightSend ? " disabled" : ""} />`
+                 : ""
+             }
+             ${reviewError ? `<span class="review-err">${esc(reviewError)}</span>` : ""}
+           </div>
+           <div class="review-actions">
+             ${drafts.length > 0 ? `<button type="button" id="btn-clear-drafts" class="btn"${inFlightSend ? " disabled" : ""}>Clear</button>` : ""}
+             ${
+               drafts.length > 0 && canUpdateContext
+                 ? `<button type="button" id="btn-handoff-composer" class="btn" title="Move current drafts into one pill on the main chat composer (for @-mentions or slash commands). Antigravity does not notify the diff view when you send or remove it."${inFlightSend ? " disabled" : ""}>Attach to chat</button>`
+                 : ""
+             }
+             ${
+               drafts.length > 0 && canMessage
+                 ? `<button type="button" id="btn-send-review" class="btn btn-primary"${inFlightSend ? " disabled" : ""}>${inFlightSend ? "Sending…" : `Send review (${drafts.length})`}</button>`
+                 : ""
+             }
+           </div>
+         </div>`
       : "";
-  const sendBtn =
-    canMessage && comments.length > 0
-      ? `<button type="button" id="btn-send-review" class="btn btn-primary"${inFlightSend ? " disabled" : ""}>${inFlightSend ? "Sending..." : `Send review (${comments.length})`}</button>`
+
+  const trayHtml =
+    trayOpen && drafts.length > 0
+      ? `<div class="draft-tray">
+           ${drafts
+             .map((d) => {
+               const span = formatLineSpan(d.startLine, d.line);
+               const preview = d.body || d.codePreview.trim().split("\n")[0] || "(quoted)";
+               return `<button type="button" class="tray-item" data-item-id="${esc(d.id)}">
+                 <span class="mono tray-loc">${esc(d.file.split("/").pop() || d.file)}:${span}</span>
+                 <span class="tray-preview truncate">${esc(preview)}</span>
+                 ${d.viewId !== activeViewId ? `<span class="tray-tab-tag mono">${esc(d.viewId)}</span>` : ""}
+               </button>`;
+             })
+             .join("")}
+         </div>`
       : "";
 
-  bar.innerHTML = `
-    <div class="review-bar-inner">
-      <div class="review-left">
-        <span class="review-count">${esc(summaryParts.join(" · "))}</span>
-        ${reviewError ? `<span class="review-err">${esc(reviewError)}</span>` : ""}
-      </div>
-      <div class="review-actions">
-        ${quotes.length > 0 ? `<button type="button" id="btn-clear-quotes" class="btn"${inFlightSend ? " disabled" : ""}>Clear quotes</button>` : ""}
-        ${comments.length > 0 ? `<button type="button" id="btn-clear-comments" class="btn"${inFlightSend ? " disabled" : ""}>Clear comments</button>` : ""}
-        ${attachBtn}
-        ${sendBtn}
-      </div>
-    </div>`;
+  const statusChips: string[] = [];
+  if (attached.length > 0) {
+    statusChips.push(
+      `<span class="status-chip">
+        <span>${attached.length} handed to chat composer (delivery unknown)</span>
+        <button type="button" id="btn-restore-attached" class="btn-link">Restore</button>
+        <button type="button" id="btn-dismiss-attached" class="btn-link">Dismiss</button>
+      </span>`
+    );
+  }
+  if (sent.length > 0) {
+    statusChips.push(
+      `<span class="status-chip">
+        <span>✓ ${sent.length} sent</span>
+        <button type="button" id="btn-toggle-sent" class="btn-link">${showSentInline ? "Hide inline" : "Show inline"}</button>
+        <button type="button" id="btn-clear-sent" class="btn-link">Clear sent</button>
+      </span>`
+    );
+  }
+  const statusRow =
+    statusChips.length > 0 ? `<div class="review-status-row">${statusChips.join("")}</div>` : "";
 
+  bar.innerHTML = `${primaryRow}${trayHtml}${statusRow}`;
+  updateTabBadges();
   syncStickyOffsets();
 
-  document.getElementById("btn-clear-quotes")?.addEventListener("click", async () => {
-    quotes = [];
-    draftGen++;
-    reviewError = "";
-    await syncQuotesAndCommentsContext(contextAttached);
+  const noteInput = document.getElementById("review-note-input") as HTMLInputElement | null;
+  noteInput?.addEventListener("input", () => {
+    reviewNote = noteInput.value;
+  });
+  noteInput?.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      e.preventDefault();
+      document.getElementById("btn-send-review")?.click();
+    }
+  });
+
+  document.getElementById("btn-toggle-tray")?.addEventListener("click", () => {
+    trayOpen = !trayOpen;
     renderReviewBar();
   });
 
-  document.getElementById("btn-clear-comments")?.addEventListener("click", async () => {
-    comments = [];
-    draftGen++;
+  bar.querySelectorAll<HTMLElement>(".tray-item").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const target = items.find((i) => i.id === btn.dataset.itemId);
+      if (!target) return;
+      trayOpen = false;
+      renderReviewBar();
+      if (target.viewId !== activeViewId) {
+        await selectView(target.viewId);
+      }
+      const lineAttr = target.side === "old" ? "data-old" : "data-new";
+      const row = document.querySelector<HTMLElement>(
+        `tr.diff-line[data-file="${CSS.escape(target.file)}"][${lineAttr}="${target.line}"]`
+      );
+      if (row) {
+        row.closest(".file-card")?.classList.remove("is-collapsed");
+        row.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    });
+  });
+
+  document.getElementById("btn-clear-drafts")?.addEventListener("click", async () => {
+    items = items.filter((i) => i.status !== "draft");
+    reviewNote = "";
     reviewError = "";
-    await clearHostContextIfAttached();
-    await persistDrafts();
+    trayOpen = false;
+    await persistItems();
     syncInlineComments();
     renderReviewBar();
   });
 
-  document.getElementById("btn-attach-ctx")?.addEventListener("click", async () => {
-    if (!canUpdateContext || !session || inFlightSend) return;
+  document.getElementById("btn-handoff-composer")?.addEventListener("click", async () => {
+    if (!canUpdateContext || !session || drafts.length === 0 || inFlightSend) return;
     reviewError = "";
-    await syncQuotesAndCommentsContext(true);
+    const origSessionGen = sessionGen;
+    const origSession = session;
+    const batch = [...drafts];
+    const batchIds = batch.map((i) => i.id);
+    const md = formatReviewMarkdown(origSession, batch, reviewNote);
+    try {
+      await app.updateModelContext({
+        content: [
+          {
+            type: "text",
+            text: md,
+            _meta: {
+              "com.google.antigravity/ui": {
+                label: `jj-diff review (${batch.length})`,
+              },
+            },
+          },
+        ],
+      });
+      await markItemsStatusFor(origSession.draftKey, batchIds, "attached");
+      if (origSessionGen === sessionGen) {
+        const idSet = new Set(batchIds);
+        items = items.map((i) => (idSet.has(i.id) ? { ...i, status: "attached" } : i));
+        reviewNote = "";
+        trayOpen = false;
+        showToast(`Handed ${batch.length} item(s) to the main chat composer.`);
+      }
+    } catch (err: any) {
+      if (origSessionGen === sessionGen) {
+        reviewError = `Attach failed: ${String(err?.message || err)}`;
+      }
+    }
+    if (origSessionGen === sessionGen) {
+      syncInlineComments();
+    }
+    renderReviewBar();
   });
 
   document.getElementById("btn-send-review")?.addEventListener("click", async () => {
-    if (!canMessage || !session || comments.length === 0 || inFlightSend) return;
+    if (!canMessage || !session || drafts.length === 0 || inFlightSend) return;
     inFlightSend = true;
     reviewError = "";
     renderReviewBar();
 
     const origSessionGen = sessionGen;
     const origSession = session;
-    const snapshot = [...comments];
-    const sentIds = new Set(snapshot.map((c) => c.id));
-    const formatted = snapshot
-      .map((c) => {
-        const span = formatLineSpan(c.startLine, c.line);
-        const revLabel = c.commitId ? `commit \`${c.commitId.slice(0, 12)}\`` : `range \`${origSession.range}\``;
-        return `- **\`${c.file}\`** (${c.side} ${span}, ${revLabel}): ${c.body}${
-          c.codePreview ? `\n  > \`${c.codePreview.trim().split("\n")[0]}\`` : ""
-        }`;
-      })
-      .join("\n");
-    const msg = `Review feedback on \`${origSession.repoName}\` (\`${origSession.range}\`):\n\n${formatted}`;
+    const batch = [...drafts];
+    const batchIds = batch.map((i) => i.id);
+    const msg = formatReviewMarkdown(origSession, batch, reviewNote);
 
     try {
       const res = (await app.sendMessage({
@@ -554,14 +651,17 @@ function renderReviewBar() {
       })) as any;
       if (res?.isError) {
         if (origSessionGen === sessionGen) {
-          reviewError = "Failed to send review message; drafts preserved.";
+          reviewError = "Failed to send review; drafts preserved.";
         }
       } else {
-        await removeDraftsFor(origSession.draftKey, [...sentIds]);
+        const now = Date.now();
+        await markItemsStatusFor(origSession.draftKey, batchIds, "sent", now);
         if (origSessionGen === sessionGen) {
-          comments = comments.filter((c) => !sentIds.has(c.id));
-          draftGen++;
-          await clearHostContextIfAttached();
+          const idSet = new Set(batchIds);
+          items = items.map((i) => (idSet.has(i.id) ? { ...i, status: "sent", sentAt: now } : i));
+          reviewNote = "";
+          trayOpen = false;
+          showToast(`Sent ${batch.length} review item(s) to chat.`);
         }
       }
     } catch (err: any) {
@@ -576,42 +676,149 @@ function renderReviewBar() {
       renderReviewBar();
     }
   });
+
+  document.getElementById("btn-restore-attached")?.addEventListener("click", async () => {
+    if (!session) return;
+    const attachedIds = items.filter((i) => i.status === "attached").map((i) => i.id);
+    items = items.map((i) => (i.status === "attached" ? { ...i, status: "draft" } : i));
+    if (canUpdateContext) {
+      await app.updateModelContext({ content: [] }).catch(() => {});
+    }
+    await markItemsStatusFor(session.draftKey, attachedIds, "draft");
+    syncInlineComments();
+    renderReviewBar();
+  });
+
+  document.getElementById("btn-dismiss-attached")?.addEventListener("click", async () => {
+    items = items.filter((i) => i.status !== "attached");
+    await persistItems();
+    syncInlineComments();
+    renderReviewBar();
+  });
+
+  document.getElementById("btn-toggle-sent")?.addEventListener("click", () => {
+    showSentInline = !showSentInline;
+    syncInlineComments();
+    renderReviewBar();
+  });
+
+  document.getElementById("btn-clear-sent")?.addEventListener("click", async () => {
+    items = items.filter((i) => i.status !== "sent");
+    await persistItems();
+    syncInlineComments();
+    renderReviewBar();
+  });
 }
 
-function buildCommentGroupRowHtml(group: ReviewComment[]): string {
-  const items = group
-    .map(
-      (c) => `
-      <div class="comment-card" data-comment-id="${esc(c.id)}">
-        <div class="comment-meta">
-          <span class="mono">${esc(c.file)}:${formatLineSpan(c.startLine, c.line)} <span class="muted">(${c.side})</span></span>
-          <button type="button" class="btn-link delete-comment" data-comment-id="${esc(c.id)}">Delete</button>
-        </div>
-        <div class="comment-body">${esc(c.body)}</div>
-      </div>`
-    )
+function buildItemGroupRowHtml(group: ReviewItem[]): string {
+  const cards = group
+    .map((item) => {
+      const span = formatLineSpan(item.startLine, item.line);
+      if (item.status === "sent") {
+        const summary = item.body || item.codePreview.trim().split("\n")[0] || "(quoted)";
+        return `
+          <div class="comment-card is-sent" data-item-id="${esc(item.id)}">
+            <div class="comment-meta">
+              <span class="mono">✓ sent${item.sentAt ? ` ${esc(formatTime(item.sentAt))}` : ""} · ${esc(item.file)}:${span}</span>
+              <button type="button" class="btn-link reopen-item" data-item-id="${esc(item.id)}">Reopen</button>
+            </div>
+            <div class="comment-body muted">${esc(summary)}</div>
+          </div>`;
+      }
+      if (item.status === "attached") {
+        const summary = item.body || item.codePreview.trim().split("\n")[0] || "(quoted)";
+        return `
+          <div class="comment-card is-sent" data-item-id="${esc(item.id)}">
+            <div class="comment-meta">
+              <span class="mono">↗ handed to composer · ${esc(item.file)}:${span}</span>
+              <button type="button" class="btn-link reopen-item" data-item-id="${esc(item.id)}">Reopen</button>
+            </div>
+            <div class="comment-body muted">${esc(summary)}</div>
+          </div>`;
+      }
+      const isQuoteOnly = !item.body;
+      return `
+        <div class="comment-card" data-item-id="${esc(item.id)}">
+          <div class="comment-meta">
+            <span class="mono">${isQuoteOnly ? "Quoted" : "Comment"} · ${esc(item.file)}:${span} <span class="muted">(${item.side})</span></span>
+            <div class="comment-card-actions">
+              <button type="button" class="btn-link edit-item" data-item-id="${esc(item.id)}">${isQuoteOnly ? "Add note" : "Edit"}</button>
+              <button type="button" class="btn-link delete-item" data-item-id="${esc(item.id)}">Delete</button>
+            </div>
+          </div>
+          ${isQuoteOnly && item.codePreview ? `<pre class="composer-quote">${esc(item.codePreview)}</pre>` : ""}
+          ${item.body ? `<div class="comment-body">${esc(item.body)}</div>` : ""}
+        </div>`;
+    })
     .join("");
-  return `<tr class="comment-row"><td colspan="4">${items}</td></tr>`;
+  return `<tr class="comment-row"><td colspan="4">${cards}</td></tr>`;
 }
 
 function syncInlineComments() {
   document.querySelectorAll("tr.comment-row").forEach((el) => el.remove());
 
-  const activeComments = comments.filter((c) => c.viewId === activeViewId);
-  // Group comments by matching DOM row in insertion order
-  const byRow = new Map<Element, ReviewComment[]>();
-  for (const c of activeComments) {
-    const lineAttr = c.side === "old" ? "data-old" : "data-new";
-    const selector = `tr.diff-line[data-file="${CSS.escape(c.file)}"][${lineAttr}="${c.line}"]`;
+  const visibleItems = items.filter((item) => {
+    if (item.viewId !== activeViewId) return false;
+    if (item.status === "sent" && !showSentInline) return false;
+    return true;
+  });
+
+  const byRow = new Map<Element, ReviewItem[]>();
+  for (const item of visibleItems) {
+    const lineAttr = item.side === "old" ? "data-old" : "data-new";
+    const selector = `tr.diff-line[data-file="${CSS.escape(item.file)}"][${lineAttr}="${item.line}"]`;
     const row = document.querySelector(selector);
     if (!row) continue;
     const list = byRow.get(row) || [];
-    list.push(c);
+    list.push(item);
     byRow.set(row, list);
   }
   for (const [row, group] of byRow.entries()) {
-    row.insertAdjacentHTML("afterend", buildCommentGroupRowHtml(group));
+    row.insertAdjacentHTML("afterend", buildItemGroupRowHtml(group));
   }
+}
+
+function openItemEditor(item: ReviewItem, cardEl: HTMLElement) {
+  const bodyArea = cardEl.querySelector(".comment-body") as HTMLElement | null;
+  if (cardEl.querySelector(".inline-edit-wrap")) return;
+  if (bodyArea) bodyArea.classList.add("hidden");
+
+  cardEl.insertAdjacentHTML(
+    "beforeend",
+    `<div class="inline-edit-wrap">
+       <textarea class="composer-input" rows="3" placeholder="Add or edit note… (⌘↵ to save)">${esc(item.body)}</textarea>
+       <div class="composer-actions">
+         <button type="button" class="btn edit-cancel">Cancel</button>
+         <button type="button" class="btn btn-primary edit-save">Save</button>
+       </div>
+     </div>`
+  );
+  const wrap = cardEl.querySelector(".inline-edit-wrap") as HTMLElement;
+  const ta = wrap.querySelector("textarea") as HTMLTextAreaElement;
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+
+  const commit = async () => {
+    item.body = ta.value.trim();
+    await persistItems();
+    syncInlineComments();
+    renderReviewBar();
+  };
+
+  wrap.querySelector(".edit-cancel")?.addEventListener("click", () => {
+    wrap.remove();
+    bodyArea?.classList.remove("hidden");
+  });
+  wrap.querySelector(".edit-save")?.addEventListener("click", commit);
+  ta.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      e.preventDefault();
+      commit();
+    } else if (e.key === "Escape") {
+      wrap.remove();
+      bodyArea?.classList.remove("hidden");
+    }
+  });
 }
 
 function openCommentComposer(
@@ -627,7 +834,7 @@ function openCommentComposer(
   const codeCell = isSplit
     ? targetRow.querySelector(side === "old" ? "td.split-left" : "td.split-right")
     : targetRow.querySelector("td.code");
-  const codePreview = (selectedPreview ?? codeCell?.textContent ?? "").slice(0, 600);
+  const codePreview = (selectedPreview ?? codeCell?.textContent ?? "").slice(0, 1200);
   const spanLabel = formatLineSpan(startLine, line);
 
   targetRow.insertAdjacentHTML(
@@ -637,10 +844,10 @@ function openCommentComposer(
         <div class="composer-card">
           <div class="composer-header mono">Comment on ${esc(file)}:${spanLabel} (${side})</div>
           ${selectedPreview ? `<pre class="composer-quote">${esc(codePreview)}</pre>` : ""}
-          <textarea class="composer-input" rows="3" placeholder="Write review note... (Cmd/Ctrl+Enter to save)"></textarea>
+          <textarea class="composer-input" rows="3" placeholder="Write review note… (⌘↵ to save)"></textarea>
           <div class="composer-actions">
             <button type="button" class="btn composer-cancel">Cancel</button>
-            <button type="button" class="btn btn-primary composer-save">Add comment</button>
+            <button type="button" class="btn btn-primary composer-save">Add to review</button>
           </div>
         </div>
       </td>
@@ -661,8 +868,9 @@ function openCommentComposer(
         ? ""
         : session.commits.find((c) => `c-${c.shortCommit}` === activeViewId)?.fullCommit || "";
 
-    const isDup = comments.some(
+    const isDup = items.some(
       (c) =>
+        c.status === "draft" &&
         c.viewId === activeViewId &&
         c.file === file &&
         c.side === side &&
@@ -671,11 +879,11 @@ function openCommentComposer(
         c.body === body
     );
     if (isDup) {
-      showToast("Identical comment already drafted on this line.");
+      showToast("Identical note already in review on this line.");
       return;
     }
 
-    comments.push({
+    items.push({
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       viewId: activeViewId,
       commitId: currentCommit,
@@ -685,11 +893,10 @@ function openCommentComposer(
       ...(startLine && startLine !== line ? { startLine } : {}),
       body,
       codePreview,
+      status: "draft",
     });
-    draftGen++;
     reviewError = "";
-    await clearHostContextIfAttached();
-    await persistDrafts();
+    await persistItems();
     syncInlineComments();
     renderReviewBar();
   };
@@ -889,6 +1096,7 @@ async function selectView(viewId: string) {
   document.querySelectorAll<HTMLElement>(".view-tab").forEach((tab) => {
     tab.classList.toggle("is-active", tab.dataset.view === viewId);
   });
+  renderReviewBar();
 
   const cacheKey = `${viewId}:${reqLayout}`;
   const cached = viewCache.get(cacheKey);
@@ -995,58 +1203,7 @@ async function renderShellAndLoadView(viewId: string) {
   await selectView(viewId);
 }
 
-// Global delegated handlers
-document.addEventListener("click", async (e) => {
-  const target = e.target as HTMLElement;
-
-  const toggle = target.closest(".toggle-file");
-  if (toggle) {
-    toggle.closest(".file-card")?.classList.toggle("is-collapsed");
-    return;
-  }
-
-  const addCmt = target.closest(".add-cmt") as HTMLElement | null;
-  if (addCmt) {
-    const row = addCmt.closest("tr.diff-line") as HTMLElement | null;
-    if (!row) return;
-    const file = row.dataset.file || "";
-    const side = (addCmt.dataset.side === "old" ? "old" : "new") as "old" | "new";
-    const line = Number(addCmt.dataset.line || 0);
-    if (file && line > 0) {
-      openCommentComposer(row, file, side, line);
-    }
-    return;
-  }
-
-  const delCmt = target.closest(".delete-comment") as HTMLElement | null;
-  if (delCmt) {
-    const cid = delCmt.dataset.commentId;
-    const idx = comments.findIndex((c) => c.id === cid);
-    if (idx >= 0) {
-      comments.splice(idx, 1);
-      draftGen++;
-      reviewError = "";
-      await clearHostContextIfAttached();
-      await persistDrafts();
-      syncInlineComments();
-      renderReviewBar();
-    }
-  }
-});
-
-document.addEventListener("change", (e) => {
-  const target = e.target as HTMLInputElement;
-  if (!target.classList.contains("viewed-cb")) return;
-  const vKey = target.dataset.viewedKey || "";
-  if (!vKey) return;
-  if (target.checked) viewedFiles.add(vKey);
-  else viewedFiles.delete(vKey);
-  target.closest(".file-card")?.classList.toggle("is-collapsed", target.checked);
-  document.querySelectorAll<HTMLElement>(`.sidebar-file[data-viewed-key="${CSS.escape(vKey)}"]`).forEach((a) => {
-    a.classList.toggle("is-viewed", target.checked);
-  });
-});
-
+// Selection popover (unified: Quote adds a body-less draft item; Comment opens inline composer)
 function getSelectionPopover(): HTMLElement {
   let el = document.getElementById("sel-popover");
   if (!el) {
@@ -1058,31 +1215,35 @@ function getSelectionPopover(): HTMLElement {
       <button type="button" id="sel-comment-btn" class="sel-btn sel-btn-primary">Comment</button>`;
     document.body.appendChild(el);
 
-    // Prevent mousedown from collapsing the text selection before click fires
     el.addEventListener("mousedown", (e) => e.preventDefault());
 
     el.querySelector("#sel-quote-btn")?.addEventListener("click", async () => {
       const selInfo = pendingSel;
       hideSelectionPopover();
       window.getSelection()?.removeAllRanges();
-      if (!selInfo || !session || !canUpdateContext) return;
+      if (!selInfo || !session) return;
       const currentCommit =
         activeViewId === "all"
           ? ""
           : session.commits.find((c) => `c-${c.shortCommit}` === activeViewId)?.fullCommit || "";
-      quotes.push({
+      items.push({
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        viewId: activeViewId,
+        commitId: currentCommit,
         file: selInfo.file,
         side: selInfo.side,
-        startLine: selInfo.startLine,
-        endLine: selInfo.endLine,
-        commitId: currentCommit,
-        text: selInfo.text,
+        line: selInfo.endLine,
+        ...(selInfo.startLine !== selInfo.endLine ? { startLine: selInfo.startLine } : {}),
+        body: "",
+        codePreview: selInfo.text,
+        status: "draft",
       });
-      draftGen++;
-      await syncQuotesAndCommentsContext(contextAttached);
+      reviewError = "";
+      await persistItems();
+      syncInlineComments();
+      renderReviewBar();
       const span = formatLineSpan(selInfo.startLine, selInfo.endLine);
-      showToast(`Quoted ${selInfo.file.split("/").pop()}:${span} to next message`);
+      showToast(`Added ${selInfo.file.split("/").pop()}:${span} quote to review`);
     });
 
     el.querySelector("#sel-comment-btn")?.addEventListener("click", () => {
@@ -1174,9 +1335,6 @@ function updateSelectionPopover() {
   }
   pendingSel = resolved.info;
   const pop = getSelectionPopover();
-  const quoteBtn = pop.querySelector("#sel-quote-btn") as HTMLElement | null;
-  if (quoteBtn) quoteBtn.classList.toggle("hidden", !canUpdateContext);
-
   pop.classList.remove("hidden");
   const popW = pop.offsetWidth || 130;
   const popH = pop.offsetHeight || 30;
@@ -1186,6 +1344,76 @@ function updateSelectionPopover() {
   pop.style.top = `${top}px`;
   pop.style.left = `${left}px`;
 }
+
+// Global delegated handlers
+document.addEventListener("click", async (e) => {
+  const target = e.target as HTMLElement;
+
+  const toggle = target.closest(".toggle-file");
+  if (toggle) {
+    toggle.closest(".file-card")?.classList.toggle("is-collapsed");
+    return;
+  }
+
+  const addCmt = target.closest(".add-cmt") as HTMLElement | null;
+  if (addCmt) {
+    const row = addCmt.closest("tr.diff-line") as HTMLElement | null;
+    if (!row) return;
+    const file = row.dataset.file || "";
+    const side = (addCmt.dataset.side === "old" ? "old" : "new") as "old" | "new";
+    const line = Number(addCmt.dataset.line || 0);
+    if (file && line > 0) {
+      openCommentComposer(row, file, side, line);
+    }
+    return;
+  }
+
+  const editBtn = target.closest(".edit-item") as HTMLElement | null;
+  if (editBtn) {
+    const item = items.find((i) => i.id === editBtn.dataset.itemId);
+    const card = editBtn.closest(".comment-card") as HTMLElement | null;
+    if (item && card) openItemEditor(item, card);
+    return;
+  }
+
+  const reopenBtn = target.closest(".reopen-item") as HTMLElement | null;
+  if (reopenBtn) {
+    const item = items.find((i) => i.id === reopenBtn.dataset.itemId);
+    if (item && session) {
+      item.status = "draft";
+      await markItemsStatusFor(session.draftKey, [item.id], "draft");
+      syncInlineComments();
+      renderReviewBar();
+    }
+    return;
+  }
+
+  const delBtn = target.closest(".delete-item") as HTMLElement | null;
+  if (delBtn) {
+    const id = delBtn.dataset.itemId;
+    const idx = items.findIndex((i) => i.id === id);
+    if (idx >= 0) {
+      items.splice(idx, 1);
+      reviewError = "";
+      await persistItems();
+      syncInlineComments();
+      renderReviewBar();
+    }
+  }
+});
+
+document.addEventListener("change", (e) => {
+  const target = e.target as HTMLInputElement;
+  if (!target.classList.contains("viewed-cb")) return;
+  const vKey = target.dataset.viewedKey || "";
+  if (!vKey) return;
+  if (target.checked) viewedFiles.add(vKey);
+  else viewedFiles.delete(vKey);
+  target.closest(".file-card")?.classList.toggle("is-collapsed", target.checked);
+  document.querySelectorAll<HTMLElement>(`.sidebar-file[data-viewed-key="${CSS.escape(vKey)}"]`).forEach((a) => {
+    a.classList.toggle("is-viewed", target.checked);
+  });
+});
 
 document.addEventListener("mouseup", () => {
   requestAnimationFrame(updateSelectionPopover);
