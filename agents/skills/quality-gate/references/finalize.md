@@ -9,9 +9,9 @@ Rewrite commit history **in-place** on `<base>` so the deliverable has a clean, 
    ```sh
    jj abandon '<base>..<pre_finalize> ~ ::<new_tip>'
    ```
-4. Run the verification helper from the repo root (passing `--cmd` with the build/test check command when one exists):
+4. Run the verification helper targeting `<workspace>` (passing `--cmd` with the build/test check command when one exists):
    ```sh
-   <qg_path> verify-reorg <base> <pre_finalize> @- [--cmd "<check_cmd>"]
+   <qg_path> verify-reorg -R <workspace> <base> <pre_finalize> @- [--cmd "<check_cmd>"]
    ```
    Require exit 0 (`tree_equivalent` and, when `--cmd` is supplied, `per_commit_check: ok`).
 5. Report the new `<tip>` commit ID, final commit list, and `qg verify-reorg` output.

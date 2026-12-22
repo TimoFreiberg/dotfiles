@@ -44,6 +44,9 @@
         ];
       };
     };
+    ".gemini/config/AGENTS.md".source = ../../config/polytoken/AGENTS.md;
+    ".claude/CLAUDE.md".source = ../../config/polytoken/AGENTS.md;
+    ".codex/AGENTS.md".source = ../../config/polytoken/AGENTS.md;
     ".gemini/config/plugins/jj-diff".source =
       config.lib.file.mkOutOfStoreSymlink "${config.dotfiles.repoDir}/agents/plugins/jj-diff";
     ".local/bin/delegate".source = pkgs.writeShellScript "delegate" ''

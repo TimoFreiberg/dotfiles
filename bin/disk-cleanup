@@ -19,10 +19,11 @@ from pathlib import Path
 HOME = Path.home()
 SRC_DIR = HOME / "src"
 DOWNLOADS_DIR = HOME / "Downloads"
-HARNESS_NAMES = ("claude", "agy", "codex", "polytoken")
+HARNESS_NAMES = ("claude", "agy", "codex", "polytoken", "pi", "delegate")
 
 NOW = time.time()
 DAY_SECS = 86400
+WORKSPACE_TTL_SECS = 3 * DAY_SECS
 WEEK_SECS = 7 * DAY_SECS
 
 
@@ -324,9 +325,42 @@ def is_jj_workspace_forgotten(entry: Path) -> bool:
     return res.returncode == 0 and res.stdout.strip() == "No working copy."
 
 
+def is_jj_workspace_empty(entry: Path) -> bool:
+    """True if `entry`'s working copy `@` has no uncommitted changes."""
+    try:
+        res = subprocess.run(
+            [
+                "jj",
+                "--no-pager",
+                "--ignore-working-copy",
+                "-R",
+                str(entry),
+                "log",
+                "--no-graph",
+                "-r",
+                "@ & empty()",
+                "-T",
+                "commit_id",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return False
+    return res.returncode == 0 and bool(res.stdout.strip())
+
+
 def last_touched_time(ws_path: Path) -> float:
     """Approximate latest modification time inside a workspace (skipping build dirs)."""
     latest = ws_path.stat().st_mtime
+    jj_checkout = ws_path / ".jj" / "working_copy" / "checkout"
+    try:
+        m = jj_checkout.lstat().st_mtime
+        if m > latest:
+            latest = m
+    except OSError:
+        pass
     skip = {".git", ".jj", "target", "node_modules", "buck-out"}
     for root, dirs, files in os.walk(ws_path):
         dirs[:] = [d for d in dirs if d not in skip]
@@ -345,7 +379,7 @@ def last_touched_time(ws_path: Path) -> float:
 
 
 def clean_workspaces(*, dry_run: bool) -> None:
-    log("\n[10/12] Stale workspaces (>1d old, no nearby running harness)")
+    log("\n[10/12] Stale workspaces (>3d old, clean @, no nearby running harness)")
     if not SRC_DIR.is_dir():
         log("  skipped (~/src not found)")
         return
@@ -372,7 +406,7 @@ def clean_workspaces(*, dry_run: bool) -> None:
                 continue
 
             age = NOW - last_touched_time(entry)
-            if age < DAY_SECS:
+            if age < WORKSPACE_TTL_SECS:
                 log(f"  keeping recent workspace: {entry} ({age / 3600:.1f}h old)")
                 continue
 
@@ -380,14 +414,17 @@ def clean_workspaces(*, dry_run: bool) -> None:
                 log(f"  keeping workspace with nearby harness session: {entry}")
                 continue
 
-            log(f"  removing stale workspace: {entry} ({age / DAY_SECS:.1f}d old)")
             if is_jj:
                 if not shutil.which("jj"):
                     log(f"  keeping jj workspace (jj not found): {entry}")
                     continue
                 if is_jj_workspace_forgotten(entry):
-                    log(f"  already forgotten in jj; deleting directory: {entry}")
+                    log(f"  removing already-forgotten jj workspace: {entry} ({age / DAY_SECS:.1f}d old)")
+                elif not is_jj_workspace_empty(entry):
+                    log(f"  keeping jj workspace with non-empty @: {entry} ({age / DAY_SECS:.1f}d old)")
+                    continue
                 else:
+                    log(f"  removing stale workspace: {entry} ({age / DAY_SECS:.1f}d old)")
                     # Snapshot and forget this workspace without touching repo_root's working copy.
                     forget = run_cmd(
                         ["jj", "--no-pager", "-R", str(entry), "workspace", "forget"],
@@ -398,6 +435,7 @@ def clean_workspaces(*, dry_run: bool) -> None:
                         continue
                 rm_path(entry, dry_run=dry_run)
             elif is_git and shutil.which("git"):
+                log(f"  removing stale workspace: {entry} ({age / DAY_SECS:.1f}d old)")
                 res = run_cmd(
                     ["git", "-C", str(repo_root), "worktree", "remove", "--force", str(entry)],
                     dry_run=dry_run,
@@ -406,6 +444,7 @@ def clean_workspaces(*, dry_run: bool) -> None:
                     rm_path(entry, dry_run=dry_run)
                     run_cmd(["git", "-C", str(repo_root), "worktree", "prune"], dry_run=False)
             else:
+                log(f"  removing stale workspace: {entry} ({age / DAY_SECS:.1f}d old)")
                 rm_path(entry, dry_run=dry_run)
             removed += 1
 

@@ -48,7 +48,7 @@ class DiskCleanupWorkspaceTests(unittest.TestCase):
             plans = repo / ".workspaces" / "plans"
             plans.mkdir(parents=True)
 
-            old_mtime = MODULE.NOW - 3 * MODULE.DAY_SECS
+            old_mtime = MODULE.NOW - 4 * MODULE.DAY_SECS
             os.utime(ws, (old_mtime, old_mtime))
 
             with (
@@ -63,6 +63,29 @@ class DiskCleanupWorkspaceTests(unittest.TestCase):
             run_cmd_mock.assert_not_called()
             self.assertFalse(ws.exists())
             self.assertTrue(plans.exists())
+
+    def test_dirty_jj_workspace_is_preserved(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            repo = src / "Varnish"
+            ws = repo / ".workspaces" / "wip-task"
+            (ws / ".jj").mkdir(parents=True)
+
+            old_mtime = MODULE.NOW - 5 * MODULE.DAY_SECS
+            os.utime(ws, (old_mtime, old_mtime))
+
+            with (
+                patch.object(MODULE, "SRC_DIR", src),
+                patch.object(MODULE, "get_running_harness_contexts", return_value=(set(), [])),
+                patch.object(MODULE.shutil, "which", return_value="/usr/bin/jj"),
+                patch.object(MODULE, "is_jj_workspace_forgotten", return_value=False),
+                patch.object(MODULE, "is_jj_workspace_empty", return_value=False),
+                patch.object(MODULE, "run_cmd") as run_cmd_mock,
+            ):
+                MODULE.clean_workspaces(dry_run=False)
+
+            run_cmd_mock.assert_not_called()
+            self.assertTrue(ws.exists())
 
 
 if __name__ == "__main__":

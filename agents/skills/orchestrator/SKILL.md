@@ -20,6 +20,14 @@ it with a one-line reason in your first message.
 
 Record the base commit ID (not the jj change ID) before any implementation.
 
+Unless the repo's `AGENTS.md` edits directly in `default@` or this session's
+cwd is already under `.workspaces/`, create one `.workspaces/<name>` workspace
+on `<base>` for the plan (see the `jj-workspaces` skill). Put its absolute path
+in every worker handoff's text (and pass it as `--cwd` for `delegate run`),
+tell workers to stay in that workspace without nesting, run all `qg`/`jj`
+commands with `-R <workspace>`, and leave the workspace in place for review
+when the run finishes.
+
 ## 1. Implement
 
 Use the `delegate` skill for the `implementer` group.
@@ -73,5 +81,9 @@ was parked (if anything). If the host workflow or plan requires an end-of-run
 summary, walkthrough artifact, or PR description draft, write it with the
 `prose` skill using the final report (including `Worth second-guessing`,
 rejected-alternative context from `Human decisions`, reader questions, and
-unresolved findings) and, when commits were produced, `jj diff --stat --from
-<base> --to <final commit ID from the report>` as source material.
+unresolved findings) and, when commits were produced, `jj -R <workspace> diff
+--stat --from <base> --to <final commit ID from the report>` as source
+material. When commits were produced and the `jj-diff_viewer` MCP tool
+(`show_jj_diff`) is available, call it with `repo` (the main checkout),
+`range: "<base>..<final>"`, and `workspace` so the operator gets an interactive
+diff in the side pane.

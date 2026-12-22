@@ -4,15 +4,14 @@ Whenever you mention a ticket, PR, issue, dashboard or other online resource in 
 
 ## Version Control
 
-Prefer `jj` over `git`.
-If anything goes wrong with jj,
-**read the jj skill file** before attempting to fix it.
+Prefer `jj` over `git`. If anything goes wrong with `jj`, read the `jj` skill file before attempting to fix it.
 
-- **Always commit changes when done.** Do NOT wait to be asked.
-- Before starting work, ensure the current change is empty (`jj show`). If not: commit stale changes or `jj new`.
-- Review changes with `jj diff --git` before committing.
-- Commit only the files you touched: `jj commit <paths...> -m "..."`
-- Push or open a PR (including a draft) only when asked. Before pushing an existing bookmark, fetch the target remote and check `jj log -r '<bookmark>..<bookmark>@<remote>'`; if any commits would be overwritten, get explicit approval first.
+- In `jj` repos, if you are already inside a `.workspaces/<name>` checkout or were given a task workspace path, work there and never nest another workspace. Otherwise, create a unique workspace on the task base (`jj workspace add --name <name> -r <base> <repo>/.workspaces/<name>`, default `<base>`: the target branch or `trunk()`; see `jj-workspaces`) and never edit `default@`.
+- Commit your work as new leaf commits. Do not rewrite, rebase, squash into, describe, abandon, or `jj edit` commits outside your task's range, and do not move bookmarks. An orchestrated run's finalization and prose passes may rewrite commits produced within that run's recorded range.
+- Always commit changes when done without waiting to be asked. Review with `jj -R <workspace> diff --git` first, and commit only the files you touched: `jj -R <workspace> commit <paths...> -m "..."`.
+- Leave the workspace in place for review (stale workspaces are autoreaped by `disk-cleanup`) and report its absolute path, leaf change IDs, and final commit ID.
+- Push or open a PR (including a draft) only when asked. Before pushing an existing bookmark, fetch the target remote and check `jj log -r '<bookmark>..<bookmark>@<remote>'`. If any commits would be overwritten, get explicit approval first.
+- Repo `AGENTS.md` or explicit operator instructions override the rules above.
 
 ### Commit Messages
 

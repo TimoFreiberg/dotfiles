@@ -140,7 +140,7 @@ in {
       Type = "oneshot";
       ExecStart = lib.escapeShellArgs [ "${pkgs.python3}/bin/python3" "${cfg.repoDir}/bin/disk-cleanup" ];
       Environment = [
-        "PATH=${config.home.homeDirectory}/.nix-profile/bin:${config.home.homeDirectory}/.local/bin:/usr/local/bin:/usr/bin:/bin"
+        "PATH=${config.home.homeDirectory}/.nix-profile/bin:${config.home.homeDirectory}/.local/bin:/nix/var/nix/profiles/default/bin:/usr/local/bin:/usr/bin:/bin"
       ];
     };
   };

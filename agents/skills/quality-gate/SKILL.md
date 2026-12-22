@@ -19,7 +19,8 @@ Choose the review level per `review-tiers` (if omitted, choose one and state a o
 
 ## Inputs & Helper Script
 
-- **Range:** `<base>..<baseline>` using full commit IDs (not `jj` change IDs). Run `<skill_dir>/qg check <base> <baseline>` up front to confirm commit IDs, clean empty `@`, zero conflicts, and single linear head.
+- **Workspace:** absolute path to the task workspace (pass `-R <workspace>` to every `<skill_dir>/qg` and `jj` command, and include the workspace path in every subagent handoff so workers never touch `default@` or create nested workspaces).
+- **Range:** `<base>..<baseline>` using full commit IDs (not `jj` change IDs). Run `<skill_dir>/qg check -R <workspace> <base> <baseline>` up front to confirm commit IDs, clean empty `@`, zero conflicts, and linear history.
 - **Plan (optional):** extract acceptance criteria, stated priorities, non-goals, approved deferrals, `Human decisions`, and any planned commit sequence. Without a plan, judge against commit messages and stated intent and note that no plan was provided.
 - **Blocked scope (optional):** any planned work left unimplemented.
 - **Delegation:** use the `delegate` skill. Pass role briefs in `<skill_dir>/references/` by absolute path verbatim instead of paraphrasing them. Record every worker's handle and role.
@@ -51,17 +52,17 @@ Dispatch one fresh reviewer from the tier's review group with `references/cold-p
 
 ## 4. Finalize
 
-Run `<skill_dir>/qg check <base> @-`. Skip if `commits: 1` (and no plan-defined split is missing), if the stack already matches the plan's verified commit sequence with no trailing repair/cleanup commits, or if open `critical`/`high` findings break build/test checks.
+Run `<skill_dir>/qg check -R <workspace> <base> @-`. Skip if `commits: 1` (and no plan-defined split is missing), if the stack already matches the plan's verified commit sequence with no trailing repair/cleanup commits, or if open `critical`/`high` findings break build/test checks.
 
-Otherwise, record `<pre_finalize>` (`<latest>`) and dispatch one `implementer` with `references/finalize.md`, `<base>`, `<pre_finalize>`, any plan-defined commit sequence, the build/test check command, and `<skill_dir>/qg`. Require `qg verify-reorg` to exit 0.
+Otherwise, record `<pre_finalize>` (`<latest>`) and dispatch one `implementer` with `references/finalize.md`, `<workspace>`, `<base>`, `<pre_finalize>`, any plan-defined commit sequence, the build/test check command, and `<skill_dir>/qg`. Require `qg verify-reorg -R <workspace>` to exit 0.
 
 ## 5. Prose
 
 Always run when at least one commit exists in `<base>..@-` (runs **last** so final code comments, docs, and commit messages are polished once and never overwritten).
 
-1. Load `prose` and dispatch a `docs` writer on `<base>..@-`: polish changed comments, docs, and commit messages (`jj describe` addressing commits by **change ID**, since describing rewrites commit IDs). Any file edits to comments/docs must be squashed into their owning commits (never a trailing `"Polish prose"` commit), and if code files were touched, re-run the check/test command.
-2. On `thorough` and `critical`, run `<skill_dir>/qg dump-range <base> @- --out <scratch_file>` and run the `prose_editor` review loop (max 2 rounds, resuming the original `docs` writer for fixes).
-3. Run `<skill_dir>/qg check <base> @-` to verify clean tree, zero conflicts, and single linear head, and record the returned `tip` as canonical `<final>`.
+1. Load `prose` and dispatch a `docs` writer in `<workspace>` on `<base>..@-` (authorized to rewrite commits within this task's range): polish changed comments, docs, and commit messages (`jj describe` addressing commits by **change ID**, since describing rewrites commit IDs). Any file edits to comments/docs must be squashed into their owning commits (never a trailing `"Polish prose"` commit), and if code files were touched, re-run the check/test command.
+2. On `thorough` and `critical`, run `<skill_dir>/qg dump-range -R <workspace> <base> @- --out <scratch_file>` and run the `prose_editor` review loop (max 2 rounds, resuming the original `docs` writer for fixes).
+3. Run `<skill_dir>/qg check -R <workspace> <base> @-` to verify clean tree, zero conflicts, and linear history, and record the returned `tip` as canonical `<final>`.
 
 ## 6. Report
 

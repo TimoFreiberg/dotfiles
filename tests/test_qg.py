@@ -127,6 +127,37 @@ class QGHelperTests(unittest.TestCase):
         self.assertIn("Add payload", content)
         self.assertIn("secret-diff-payload", content)
 
+    def test_concurrent_workspace_with_repo_flag_does_not_fail_or_touch_default(self) -> None:
+        # Leave an uncommitted edit in default@ and a sibling workspace on the same base.
+        (self.repo / ".git" / "info" / "exclude").write_text(".workspaces/\n", encoding="utf-8")
+        (self.repo / ".workspaces").mkdir()
+        (self.repo / "operator-wip.txt").write_text("wip\n", encoding="utf-8")
+        ws_other = self.repo / ".workspaces" / "other-task"
+        ws_mine = self.repo / ".workspaces" / "my-task"
+        self._jj(["workspace", "add", "--name", "other-task", "-r", self.base_id, str(ws_other)])
+        (ws_other / "other.txt").write_text("other\n", encoding="utf-8")
+        subprocess.run(
+            ["jj", "--no-pager", "-R", str(ws_other), "commit", "-m", "Other session work"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+        self._jj(["workspace", "add", "--name", "my-task", "-r", self.base_id, str(ws_mine)])
+        (ws_mine / "mine.txt").write_text("mine\n", encoding="utf-8")
+        subprocess.run(
+            ["jj", "--no-pager", "-R", str(ws_mine), "commit", "-m", "My task work"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+        # Running qg from default@ with -R <ws_mine> must succeed despite dirty default@ and ws_other.
+        res = self._qg(["check", "-R", str(ws_mine), self.base_id])
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("My task work", res.stdout)
+        self.assertEqual((self.repo / "operator-wip.txt").read_text(encoding="utf-8"), "wip\n")
+
 
 if __name__ == "__main__":
     unittest.main()

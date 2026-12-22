@@ -1,6 +1,6 @@
 # Guidelines for my dotfiles repo
 
-Last verified: 2026-12-08
+Last verified: 2026-12-22
 
 ## Deployment layout
 
@@ -12,9 +12,11 @@ Non-obvious gotchas:
 
 - `config/polytoken/AGENTS.md` is copied as a `0600` regular file to
   `~/.config/polytoken/AGENTS.md` on activation because Polytoken ignores
-  symlinks there (`agents/AGENTS.md` and `config/pi/agent/*` are in-repo
-  symlinks; `agents/agents/` deploys to `pi` only; root `AGENTS.md` is
-  repo-only).
+  symlinks there, and symlinked to `~/.gemini/config/AGENTS.md` (Antigravity),
+  `~/.claude/CLAUDE.md` (Claude Code), `~/.codex/AGENTS.md` (Codex), and
+  `~/.config/pi/agent/AGENTS.md` (`pi`). `agents/AGENTS.md` and
+  `config/pi/agent/*` are in-repo symlinks; `agents/agents/` deploys to `pi`
+  only; root `AGENTS.md` is repo-only.
 - Out-of-store symlinks (`bin/{polytoken-wrap,wrap-details,herdr-polytoken}`,
   `config/karabiner/`, `config/zed/keymap.json`) take effect immediately and
   write GUI edits back.
@@ -44,6 +46,8 @@ home-manager switch --flake "path:$HOME/.config/nix/local#default"
 
 ## Version Control
 
+Edit directly in the default workspace (`default@`) rather than `.workspaces/`,
+overriding the global workspace rule.
 After committing, the current change should be empty.
 This repo uses git mostly for syncing and backup, so when done with the task,
 update the main bookmark and push: `jj bookmark set main -r @- && jj git push`.
