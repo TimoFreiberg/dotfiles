@@ -877,6 +877,24 @@ tr.diff-line:hover .add-cmt { display: inline-block; }
   background: var(--bg-ter);
   color: var(--fg);
 }
+
+.path-hover-pill {
+  position: fixed;
+  z-index: 65;
+  pointer-events: none;
+  max-width: calc(100vw - 16px);
+  padding: 4px 8px;
+  background: var(--bg-ter);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+}
 `;
 
 const html = `<!DOCTYPE html>

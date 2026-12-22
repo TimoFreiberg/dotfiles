@@ -880,7 +880,7 @@ function renderViewContent(view: DiffView) {
       const vKey = `${view.viewId}:${f.path}`;
       const viewedCls = viewedFiles.has(vKey) ? " is-viewed" : "";
       return `
-        <a href="#${esc(f.id)}" class="sidebar-file${viewedCls}" data-path="${esc(f.path.toLowerCase())}" data-viewed-key="${esc(vKey)}">
+        <a href="#${esc(f.id)}" class="sidebar-file${viewedCls}" data-path="${esc(f.path.toLowerCase())}" data-full-path="${esc(f.path)}" data-viewed-key="${esc(vKey)}">
           <div class="sidebar-file-name">
             <span class="badge badge-${f.status.toLowerCase()}">${f.status}</span>
             <div class="truncate">
@@ -966,7 +966,7 @@ function renderViewContent(view: DiffView) {
                   <button type="button" class="toggle-file">
                     <span class="chev">▾</span>
                     <span class="badge badge-${f.status.toLowerCase()}">${f.status}</span>
-                    <span class="mono file-title truncate">${pathDisplay}</span>
+                    <span class="mono file-title truncate" data-full-path="${esc(f.path)}">${pathDisplay}</span>
                     ${f.collapsed ? `<span class="pill-gen">generated</span>` : ""}
                   </button>
                   <div class="file-controls">
@@ -1446,14 +1446,84 @@ document.addEventListener("keyup", (e) => {
   if (e.shiftKey) requestAnimationFrame(updateSelectionPopover);
 });
 
+// Snappy 150ms hover expansion for truncated filenames in sidebar & file headers
+let hoverTimer: ReturnType<typeof setTimeout> | null = null;
+let hoverTarget: HTMLElement | null = null;
+
+function hidePathHover() {
+  if (hoverTimer) {
+    clearTimeout(hoverTimer);
+    hoverTimer = null;
+  }
+  hoverTarget = null;
+  document.getElementById("path-hover-pill")?.classList.add("hidden");
+}
+
+function isTruncated(el: HTMLElement): boolean {
+  if (el.scrollWidth > el.clientWidth + 1) return true;
+  return Array.from(el.querySelectorAll<HTMLElement>(".truncate")).some(
+    (child) => child.scrollWidth > child.clientWidth + 1
+  );
+}
+
+function showPathHover(el: HTMLElement, fullPath: string) {
+  let pill = document.getElementById("path-hover-pill");
+  if (!pill) {
+    pill = document.createElement("div");
+    pill.id = "path-hover-pill";
+    pill.className = "path-hover-pill mono hidden";
+    document.body.appendChild(pill);
+  }
+  pill.textContent = fullPath;
+  pill.classList.remove("hidden");
+  const rect = el.getBoundingClientRect();
+  const pillW = pill.offsetWidth || 200;
+  const pillH = pill.offsetHeight || 24;
+  const left = Math.max(8, Math.min(window.innerWidth - pillW - 8, rect.left));
+  const top = Math.max(8, Math.min(window.innerHeight - pillH - 8, rect.top + (rect.height - pillH) / 2));
+  pill.style.left = `${left}px`;
+  pill.style.top = `${top}px`;
+}
+
+document.addEventListener("mouseover", (e) => {
+  const el = (e.target as HTMLElement | null)?.closest<HTMLElement>(".sidebar-file, .file-title") || null;
+  if (el === hoverTarget) return;
+  hidePathHover();
+  if (!el) return;
+  const fullPath = el.dataset.fullPath || el.textContent?.trim() || "";
+  if (!fullPath || !isTruncated(el)) return;
+  hoverTarget = el;
+  hoverTimer = setTimeout(() => {
+    if (hoverTarget === el && el.isConnected) {
+      showPathHover(el, fullPath);
+    }
+  }, 150);
+});
+
+document.addEventListener("mouseout", (e) => {
+  if (!hoverTarget) return;
+  const related = e.relatedTarget as Node | null;
+  if (!related || !hoverTarget.contains(related)) {
+    hidePathHover();
+  }
+});
+
 document.addEventListener("mousedown", (e) => {
+  hidePathHover();
   const el = e.target as HTMLElement | null;
   if (!el?.closest("#sel-popover")) {
     hideSelectionPopover();
   }
 });
 
-window.addEventListener("scroll", hideSelectionPopover, { capture: true, passive: true });
+window.addEventListener(
+  "scroll",
+  () => {
+    hideSelectionPopover();
+    hidePathHover();
+  },
+  { capture: true, passive: true }
+);
 
 document.addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || e.isComposing) return;
