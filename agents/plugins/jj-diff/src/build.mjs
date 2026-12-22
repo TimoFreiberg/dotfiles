@@ -59,6 +59,9 @@ html.light {
 html, body {
   margin: 0;
   padding: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font);
@@ -151,6 +154,11 @@ html.light .tok { color: var(--shiki-light); }
   cursor: pointer;
 }
 .btn:hover:not(:disabled) { background: var(--bg-ter); }
+.btn.is-toggled {
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-sec));
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+  color: var(--fg);
+}
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn-primary {
   background: var(--accent);
@@ -429,22 +437,25 @@ html.light .tok { color: var(--shiki-light); }
 }
 
 .file-empty { padding: 12px; font-style: italic; font-size: 12px; }
-.diff-scroll { overflow-x: auto; background: var(--bg); }
+.diff-scroll { width: 100%; max-width: 100%; overflow-x: auto; background: var(--bg); }
 .diff-table {
   width: 100%;
   border-collapse: collapse;
   font-family: var(--mono);
   font-size: 12px;
   line-height: 1.5;
+  table-layout: fixed;
 }
-.col-ln { width: 48px; }
+.col-ln { width: 44px; }
+.col-sig { width: 18px; }
+.col-code { width: auto; }
 .col-half { width: 50%; }
 .diff-table td { padding: 0; vertical-align: top; }
 .diff-table td.ln {
   position: relative;
-  width: 48px;
-  min-width: 48px;
-  padding: 0 8px 0 4px;
+  width: 44px;
+  min-width: 44px;
+  padding: 0 6px 0 4px;
   text-align: right;
   color: var(--fg-muted);
   opacity: 0.7;
@@ -459,18 +470,20 @@ html.light .tok { color: var(--shiki-light); }
   color: var(--fg-muted);
 }
 .diff-table td.code {
-  padding: 0 12px 0 8px;
+  padding: 0 10px 0 8px;
   white-space: pre;
   tab-size: 4;
 }
+.diff-table.is-wrapped td.code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.diff-table:not(.is-wrapped) {
+  table-layout: auto;
+}
 .diff-table td.split-left {
   border-right: 1px solid var(--border);
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-.diff-table td.split-right {
-  white-space: pre-wrap;
-  word-break: break-all;
 }
 .diff-table tr.diff-add, .diff-table td.diff-add {
   background: color-mix(in srgb, var(--ok) 11%, transparent);

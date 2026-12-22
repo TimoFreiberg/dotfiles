@@ -92,6 +92,8 @@ let sessionGen = 0;
 let viewReqGen = 0;
 let activeViewId = "all";
 let layoutMode: "unified" | "split" = "unified";
+let sidebarOpen = window.innerWidth >= 1100;
+let wrapLines = true;
 const viewCache = new Map<string, DiffView>();
 const viewedFiles = new Set<string>(); // keyed by `${viewId}:${path}`
 let items: ReviewItem[] = [];
@@ -1011,8 +1013,12 @@ function renderViewContent(view: DiffView) {
             const body = f.emptyReason
               ? `<div class="file-empty muted">${esc(f.emptyReason)}</div>`
               : `<div class="diff-scroll">
-                   <table class="diff-table ${isSplit ? "diff-split" : "diff-unified"}">
-                     ${isSplit ? `<colgroup><col class="col-ln" /><col class="col-half" /><col class="col-ln" /><col class="col-half" /></colgroup>` : ""}
+                   <table class="diff-table ${isSplit ? "diff-split" : "diff-unified"}${wrapLines ? " is-wrapped" : ""}">
+                     ${
+                       isSplit
+                         ? `<colgroup><col class="col-ln" /><col class="col-half" /><col class="col-ln" /><col class="col-half" /></colgroup>`
+                         : `<colgroup><col class="col-ln" /><col class="col-ln" /><col class="col-sig" /><col class="col-code" /></colgroup>`
+                     }
                      <tbody>${f.rowsHtml}</tbody>
                    </table>
                  </div>`;
@@ -1047,7 +1053,7 @@ function renderViewContent(view: DiffView) {
 
   container.innerHTML = `
     <div class="workspace-grid">
-      <aside class="sidebar">
+      <aside class="sidebar${sidebarOpen ? "" : " hidden"}">
         <div class="sidebar-head">
           <span class="muted">${view.files.length} files</span>
           <span class="mono"><span class="stat-add">+${vAdd}</span> <span class="stat-del">-${vDel}</span></span>
@@ -1155,6 +1161,8 @@ async function renderShellAndLoadView(viewId: string) {
           <span class="mono muted top-stats">${s.fileCount} files · <span class="stat-add">+${s.additions}</span> <span class="stat-del">-${s.deletions}</span></span>
         </div>
         <div class="toolbar">
+          <button type="button" id="btn-toggle-sidebar" class="btn${sidebarOpen ? " is-toggled" : ""}" title="Toggle file list (b)">Files</button>
+          <button type="button" id="btn-toggle-wrap" class="btn${wrapLines ? " is-toggled" : ""}" title="Toggle line wrapping (w)">Wrap</button>
           <div class="segmented" role="group" aria-label="Diff layout">
             <button type="button" id="btn-unified" class="seg-btn${layoutMode === "unified" ? " is-active" : ""}">Unified</button>
             <button type="button" id="btn-split" class="seg-btn${layoutMode === "split" ? " is-active" : ""}">Split</button>
@@ -1183,6 +1191,16 @@ async function renderShellAndLoadView(viewId: string) {
     selectView(activeViewId);
   };
 
+  document.getElementById("btn-toggle-sidebar")?.addEventListener("click", () => {
+    sidebarOpen = !sidebarOpen;
+    document.getElementById("btn-toggle-sidebar")?.classList.toggle("is-toggled", sidebarOpen);
+    document.querySelector(".sidebar")?.classList.toggle("hidden", !sidebarOpen);
+  });
+  document.getElementById("btn-toggle-wrap")?.addEventListener("click", () => {
+    wrapLines = !wrapLines;
+    document.getElementById("btn-toggle-wrap")?.classList.toggle("is-toggled", wrapLines);
+    document.querySelectorAll(".diff-table").forEach((t) => t.classList.toggle("is-wrapped", wrapLines));
+  });
   document.getElementById("btn-unified")?.addEventListener("click", () => setMode("unified"));
   document.getElementById("btn-split")?.addEventListener("click", () => setMode("split"));
   document.getElementById("btn-change-range")?.addEventListener("click", () => renderPicker());
@@ -1441,6 +1459,8 @@ document.addEventListener("keydown", (e) => {
   if (target.matches("input, textarea, select") || target.isContentEditable) return;
   if (e.key === "u") document.getElementById("btn-unified")?.click();
   if (e.key === "s") document.getElementById("btn-split")?.click();
+  if (e.key === "b") document.getElementById("btn-toggle-sidebar")?.click();
+  if (e.key === "w") document.getElementById("btn-toggle-wrap")?.click();
 });
 
 // Register MCP App handlers BEFORE connect()
