@@ -17,7 +17,7 @@
     # Import the whole root so sibling links resolve through the store.
     skills = root: lib.filterAttrs (name: _: builtins.pathExists (root + "/${name}/SKILL.md"))
       (lib.mapAttrs (name: _: "${root}/${name}") (builtins.readDir root));
-    allSkills = skills ../../.agents/skills // skills ../../agents/skills;
+    allSkills = skills ../../agents/skills;
     installSkills = dir: exclude:
       lib.mapAttrs' (name: source:
         lib.nameValuePair "${dir}/${name}" { inherit source; }

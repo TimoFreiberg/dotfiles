@@ -6,8 +6,7 @@ doesn't open Rex tabs or start a daemon.
 
 ## Machine setup
 
-Home Manager installs `delegate`, links each skill from both
-`agents/skills` and `.agents/skills` into
+Home Manager installs `delegate`, links skills from `agents/skills` into
 `~/.agents/skills` and `~/.claude/skills`, and seeds
 `$XDG_CONFIG_HOME/delegate/config.json` (default
 `~/.config/delegate/config.json`) from [the example](delegate.example.json)
