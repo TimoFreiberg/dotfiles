@@ -1002,12 +1002,6 @@ function renderViewContent(view: DiffView) {
     });
   });
 
-  container.querySelectorAll(".sidebar-file").forEach((link) => {
-    link.addEventListener("click", () => {
-      setSidebarOpen(false);
-    });
-  });
-
   observeTopChrome();
   syncInlineComments();
 }
@@ -1348,9 +1342,6 @@ document.addEventListener("mousedown", (e) => {
   const el = e.target as HTMLElement | null;
   if (!el?.closest("#sel-popover")) {
     hideSelectionPopover();
-  }
-  if (sidebarOpen && !el?.closest(".sidebar, #btn-toggle-sidebar")) {
-    setSidebarOpen(false);
   }
 });
 

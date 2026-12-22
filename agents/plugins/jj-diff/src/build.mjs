@@ -40,7 +40,7 @@ const css = `
   --top-bar-h: 76px;
   --sticky-offset: 80px;
   --scroll-offset: 160px;
-  --drawer-w: min(290px, calc(100vw - 32px));
+  --sidebar-w: 220px;
 }
 
 html.light {
@@ -63,7 +63,7 @@ html, body {
   padding: 0;
   width: 100%;
   max-width: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font);
@@ -244,31 +244,26 @@ html.light .tok { color: var(--shiki-light); }
 }
 .workspace-grid {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   gap: 12px;
   align-items: flex-start;
 }
-@media (min-width: 820px) {
-  .workspace-grid { flex-direction: row; }
-}
 
 .sidebar {
-  position: fixed;
-  left: 0;
-  top: var(--sticky-offset);
-  bottom: 12px;
-  width: var(--drawer-w);
-  z-index: 38;
+  width: var(--sidebar-w);
+  flex-shrink: 0;
+  position: sticky;
+  top: calc(var(--sticky-offset) + 8px);
+  max-height: calc(100vh - var(--sticky-offset) - 20px);
+  z-index: 22;
   background: var(--bg-sec);
   border: 1px solid var(--border);
-  border-left: none;
-  border-radius: 0 8px 8px 0;
+  border-radius: 8px;
   padding: 8px;
   display: flex;
   flex-direction: column;
   gap: 8px;
   overflow-y: auto;
-  box-shadow: 4px 0 22px rgba(0, 0, 0, 0.32);
 }
 .sidebar-head {
   display: flex;
@@ -852,7 +847,7 @@ tr.diff-line:hover .add-cmt { display: inline-block; }
   transition: opacity 0.12s, background 0.12s, color 0.12s, width 0.12s;
 }
 .sidebar-edge-toggle.is-open {
-  left: var(--drawer-w);
+  left: calc(var(--sidebar-w) + 14px);
   opacity: 1;
 }
 .sidebar-edge-toggle:hover {
