@@ -93,6 +93,7 @@ let activeViewId = "all";
 let layoutMode: "unified" | "split" = "unified";
 let sidebarOpen = false;
 let sidebarWidth = 220;
+let activeDragCleanup: (() => void) | null = null;
 let wrapLines = true;
 const viewCache = new Map<string, DiffView>();
 const viewedFiles = new Set<string>(); // keyed by `${viewId}:${path}`
@@ -987,12 +988,14 @@ function renderViewContent(view: DiffView) {
   container.innerHTML = `
     <div class="workspace-grid">
       <aside class="sidebar${sidebarOpen ? "" : " hidden"}">
-        <div class="sidebar-head">
-          <span class="muted">${view.files.length} files</span>
-          <span class="mono"><span class="stat-add">+${vAdd}</span> <span class="stat-del">-${vDel}</span></span>
+        <div class="sidebar-inner">
+          <div class="sidebar-head">
+            <span class="muted">${view.files.length} files</span>
+            <span class="mono"><span class="stat-add">+${vAdd}</span> <span class="stat-del">-${vDel}</span></span>
+          </div>
+          <input type="search" id="file-filter" class="filter-input" placeholder="Filter files..." />
+          <nav class="sidebar-list">${sidebarItems}</nav>
         </div>
-        <input type="search" id="file-filter" class="filter-input" placeholder="Filter files..." />
-        <nav class="sidebar-list">${sidebarItems}</nav>
         <div class="sidebar-resizer" title="Drag to resize file list"></div>
       </aside>
       <main class="diff-main">
@@ -1024,30 +1027,50 @@ function renderViewContent(view: DiffView) {
 
   const resizer = container.querySelector<HTMLElement>(".sidebar-resizer");
   resizer?.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || !e.isPrimary || activeDragCleanup) return;
     e.preventDefault();
-    resizer.setPointerCapture(e.pointerId);
+    const pointerId = e.pointerId;
+    try {
+      resizer.setPointerCapture(pointerId);
+    } catch {
+      // Ignore if capture is rejected
+    }
     resizer.classList.add("is-dragging");
+    const prevUserSelect = document.body.style.userSelect;
+    const prevCursor = document.body.style.cursor;
     document.body.style.userSelect = "none";
     document.body.style.cursor = "col-resize";
 
     const startX = e.clientX;
     const startW = sidebarWidth;
     const onMove = (ev: PointerEvent) => {
-      const maxW = Math.max(180, Math.min(520, window.innerWidth - 200));
+      if (ev.pointerId !== pointerId) return;
+      const maxW = Math.max(120, Math.min(520, window.innerWidth - 200));
       sidebarWidth = Math.max(120, Math.min(maxW, Math.round(startW + (ev.clientX - startX))));
-      document.documentElement.style.setProperty("--sidebar-w", `${sidebarWidth}px`);
+      applySidebarWidth();
     };
-    const onUp = () => {
+    const cleanup = () => {
       resizer.classList.remove("is-dragging");
-      document.body.style.userSelect = "";
-      document.body.style.cursor = "";
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = prevCursor;
       resizer.removeEventListener("pointermove", onMove);
-      resizer.removeEventListener("pointerup", onUp);
-      resizer.removeEventListener("pointercancel", onUp);
+      resizer.removeEventListener("pointerup", onEnd);
+      resizer.removeEventListener("pointercancel", onEnd);
+      resizer.removeEventListener("lostpointercapture", onLost);
+      window.removeEventListener("blur", stopActiveDrag);
     };
+    const onEnd = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      stopActiveDrag();
+    };
+    const onLost = () => stopActiveDrag();
+
+    activeDragCleanup = cleanup;
     resizer.addEventListener("pointermove", onMove);
-    resizer.addEventListener("pointerup", onUp);
-    resizer.addEventListener("pointercancel", onUp);
+    resizer.addEventListener("pointerup", onEnd);
+    resizer.addEventListener("pointercancel", onEnd);
+    resizer.addEventListener("lostpointercapture", onLost);
+    window.addEventListener("blur", stopActiveDrag);
   });
 
   observeTopChrome();
@@ -1056,7 +1079,9 @@ function renderViewContent(view: DiffView) {
 
 async function selectView(viewId: string) {
   if (!session) return;
+  stopActiveDrag();
   hideSelectionPopover();
+  hidePathHover();
   const reqSessionGen = sessionGen;
   const reqViewGen = ++viewReqGen;
   const reqDiffId = session.diffId;
@@ -1104,8 +1129,25 @@ async function selectView(viewId: string) {
   }
 }
 
+function applySidebarWidth() {
+  const maxW = Math.max(120, Math.min(520, window.innerWidth - 200));
+  const eff = Math.max(120, Math.min(maxW, sidebarWidth));
+  document.documentElement.style.setProperty("--sidebar-w", `${eff}px`);
+}
+
+function stopActiveDrag() {
+  if (activeDragCleanup) {
+    const fn = activeDragCleanup;
+    activeDragCleanup = null;
+    fn();
+  }
+}
+
 function setSidebarOpen(next: boolean) {
+  stopActiveDrag();
+  hidePathHover();
   sidebarOpen = next;
+  if (sidebarOpen) applySidebarWidth();
   const btn = document.getElementById("btn-toggle-sidebar");
   if (btn) {
     btn.textContent = sidebarOpen ? "‹" : "›";
@@ -1475,9 +1517,10 @@ function showPathHover(el: HTMLElement) {
     document.body.appendChild(ghost);
   }
   const isSidebarRow = el.classList.contains("sidebar-file");
-  ghost.className = isSidebarRow
-    ? "path-hover-ghost is-sidebar-row"
-    : "path-hover-ghost is-file-title mono";
+  const isViewed = el.classList.contains("is-viewed");
+  ghost.className =
+    (isSidebarRow ? "path-hover-ghost is-sidebar-row" : "path-hover-ghost is-file-title mono") +
+    (isViewed ? " is-viewed" : "");
   ghost.innerHTML = el.innerHTML;
   ghost.querySelectorAll(".truncate").forEach((n) => n.classList.remove("truncate"));
 
@@ -1491,7 +1534,10 @@ function showPathHover(el: HTMLElement) {
   ghost.style.minHeight = `${rect.height}px`;
   ghost.style.maxWidth = `${maxAllowed}px`;
   ghost.style.width = "max-content";
-  const targetWidth = Math.min(maxAllowed, Math.ceil(ghost.getBoundingClientRect().width));
+  const naturalWidth = Math.ceil(ghost.getBoundingClientRect().width);
+  const overflowsViewport = naturalWidth > maxAllowed;
+  ghost.classList.toggle("is-wrapping", overflowsViewport);
+  const targetWidth = Math.min(maxAllowed, naturalWidth);
 
   // Snap to original row width, then smoothly expand to targetWidth
   ghost.style.width = `${rect.width}px`;
@@ -1507,7 +1553,7 @@ document.addEventListener("mouseover", (e) => {
   if (!el || !isTruncated(el)) return;
   hoverTarget = el;
   hoverTimer = setTimeout(() => {
-    if (hoverTarget === el && el.isConnected) {
+    if (hoverTarget === el && el.isConnected && isTruncated(el)) {
       showPathHover(el);
     }
   }, 150);
@@ -1537,6 +1583,11 @@ window.addEventListener(
   },
   { capture: true, passive: true }
 );
+
+window.addEventListener("resize", () => {
+  hidePathHover();
+  if (sidebarOpen) applySidebarWidth();
+});
 
 document.addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || e.isComposing) return;

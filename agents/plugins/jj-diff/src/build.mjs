@@ -260,11 +260,23 @@ html.light .tok { color: var(--shiki-light); }
   background: var(--bg-sec);
   border: 1px solid var(--border);
   border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sidebar-inner {
+  flex: 1;
+  min-height: 0;
   padding: 8px 10px 8px 8px;
   display: flex;
   flex-direction: column;
   gap: 8px;
   overflow-y: auto;
+  overflow-x: hidden;
+  container-type: inline-size;
+}
+@container (max-width: 155px) {
+  .sidebar-file .stat-mini { display: none; }
 }
 .sidebar-resizer {
   position: absolute;
@@ -273,6 +285,7 @@ html.light .tok { color: var(--shiki-light); }
   bottom: 0;
   width: 6px;
   cursor: col-resize;
+  touch-action: none;
   border-radius: 0 8px 8px 0;
   transition: background 0.12s;
 }
@@ -910,6 +923,14 @@ html.light .path-hover-ghost {
   align-items: center;
   gap: 6px;
   min-width: max-content;
+}
+.path-hover-ghost.is-wrapping {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.path-hover-ghost.is-viewed > * {
+  opacity: 0.45;
+  text-decoration: line-through;
 }
 .path-hover-ghost.is-file-title {
   display: inline-flex;
