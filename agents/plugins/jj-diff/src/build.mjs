@@ -38,7 +38,9 @@ const css = `
   --font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
   --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --top-bar-h: 76px;
-  --sticky-offset: 88px;
+  --sticky-offset: 80px;
+  --scroll-offset: 160px;
+  --drawer-w: min(290px, calc(100vw - 32px));
 }
 
 html.light {
@@ -251,24 +253,22 @@ html.light .tok { color: var(--shiki-light); }
 }
 
 .sidebar {
-  width: 100%;
+  position: fixed;
+  left: 0;
+  top: var(--sticky-offset);
+  bottom: 12px;
+  width: var(--drawer-w);
+  z-index: 38;
   background: var(--bg-sec);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-left: none;
+  border-radius: 0 8px 8px 0;
   padding: 8px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-@media (min-width: 820px) {
-  .sidebar {
-    width: 250px;
-    flex-shrink: 0;
-    position: sticky;
-    top: var(--sticky-offset);
-    max-height: calc(100vh - var(--sticky-offset) - 16px);
-    overflow-y: auto;
-  }
+  overflow-y: auto;
+  box-shadow: 4px 0 22px rgba(0, 0, 0, 0.32);
 }
 .sidebar-head {
   display: flex;
@@ -322,6 +322,12 @@ html.light .tok { color: var(--shiki-light); }
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 10px 12px;
+}
+.commit-banner {
+  position: sticky;
+  top: calc(var(--sticky-offset) + 6px);
+  z-index: 20;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
 }
 .commit-banner-top {
   display: flex;
@@ -382,7 +388,7 @@ html.light .tok { color: var(--shiki-light); }
   border: 1px solid var(--border);
   border-radius: 8px;
   overflow: hidden;
-  scroll-margin-top: var(--sticky-offset);
+  scroll-margin-top: var(--scroll-offset);
 }
 .file-card.is-collapsed .file-content { display: none; }
 .file-card.is-collapsed .chev { transform: rotate(-90deg); }
@@ -844,6 +850,10 @@ tr.diff-line:hover .add-cmt { display: inline-block; }
   opacity: 0.78;
   box-shadow: 2px 0 8px rgba(0, 0, 0, 0.18);
   transition: opacity 0.12s, background 0.12s, color 0.12s, width 0.12s;
+}
+.sidebar-edge-toggle.is-open {
+  left: var(--drawer-w);
+  opacity: 1;
 }
 .sidebar-edge-toggle:hover {
   opacity: 1;
