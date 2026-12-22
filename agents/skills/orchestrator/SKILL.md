@@ -86,4 +86,7 @@ unresolved findings) and, when commits were produced, `jj -R <workspace> diff
 material. When commits were produced and the `jj-diff_viewer` MCP tool
 (`show_jj_diff`) is available, call it with `repo` (the main checkout),
 `range: "<base>..<final>"`, and `workspace` so the operator gets an interactive
-diff in the side pane.
+diff in the side pane. If the run ends with a single obvious fresh-session next
+step (e.g. `/review-brief` on `<workspace>` and `<base>..<final>` when complete,
+or resuming blocked work if not already covered by `quality-gate`'s unresolved
+block), end with a short self-contained prompt in a fenced code block.
