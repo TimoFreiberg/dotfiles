@@ -878,22 +878,38 @@ tr.diff-line:hover .add-cmt { display: inline-block; }
   color: var(--fg);
 }
 
-.path-hover-pill {
+.path-hover-ghost {
   position: fixed;
   z-index: 65;
   pointer-events: none;
-  max-width: calc(100vw - 16px);
-  padding: 4px 8px;
+  overflow: hidden;
+  white-space: nowrap;
   background: var(--bg-ter);
   color: var(--fg);
   border: 1px solid var(--border);
   border-radius: 6px;
+  box-shadow: 4px 4px 16px rgba(0, 0, 0, 0.32);
+}
+.path-hover-ghost.is-sidebar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 8px 5px 6px;
   font-size: 12px;
-  line-height: 1.35;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+}
+.path-hover-ghost.is-sidebar-row .sidebar-file-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: max-content;
+}
+.path-hover-ghost.is-file-title {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px 1px 4px;
+  font-size: 12px;
+  font-weight: 500;
 }
 `;
 

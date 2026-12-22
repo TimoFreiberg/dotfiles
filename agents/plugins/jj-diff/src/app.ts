@@ -1466,36 +1466,49 @@ function isTruncated(el: HTMLElement): boolean {
   );
 }
 
-function showPathHover(el: HTMLElement, fullPath: string) {
-  let pill = document.getElementById("path-hover-pill");
-  if (!pill) {
-    pill = document.createElement("div");
-    pill.id = "path-hover-pill";
-    pill.className = "path-hover-pill mono hidden";
-    document.body.appendChild(pill);
+function showPathHover(el: HTMLElement) {
+  let ghost = document.getElementById("path-hover-pill");
+  if (!ghost) {
+    ghost = document.createElement("div");
+    ghost.id = "path-hover-pill";
+    ghost.className = "path-hover-ghost hidden";
+    document.body.appendChild(ghost);
   }
-  pill.textContent = fullPath;
-  pill.classList.remove("hidden");
+  const isSidebarRow = el.classList.contains("sidebar-file");
+  ghost.className = isSidebarRow
+    ? "path-hover-ghost is-sidebar-row"
+    : "path-hover-ghost is-file-title mono";
+  ghost.innerHTML = el.innerHTML;
+  ghost.querySelectorAll(".truncate").forEach((n) => n.classList.remove("truncate"));
+
   const rect = el.getBoundingClientRect();
-  const pillW = pill.offsetWidth || 200;
-  const pillH = pill.offsetHeight || 24;
-  const left = Math.max(8, Math.min(window.innerWidth - pillW - 8, rect.left));
-  const top = Math.max(8, Math.min(window.innerHeight - pillH - 8, rect.top + (rect.height - pillH) / 2));
-  pill.style.left = `${left}px`;
-  pill.style.top = `${top}px`;
+  const maxAllowed = Math.max(rect.width, window.innerWidth - rect.left - 12);
+
+  // Measure natural expanded width first without transition
+  ghost.style.transition = "none";
+  ghost.style.left = `${rect.left}px`;
+  ghost.style.top = `${rect.top}px`;
+  ghost.style.minHeight = `${rect.height}px`;
+  ghost.style.maxWidth = `${maxAllowed}px`;
+  ghost.style.width = "max-content";
+  const targetWidth = Math.min(maxAllowed, Math.ceil(ghost.getBoundingClientRect().width));
+
+  // Snap to original row width, then smoothly expand to targetWidth
+  ghost.style.width = `${rect.width}px`;
+  void ghost.offsetWidth;
+  ghost.style.transition = "width 140ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 140ms ease";
+  ghost.style.width = `${targetWidth}px`;
 }
 
 document.addEventListener("mouseover", (e) => {
   const el = (e.target as HTMLElement | null)?.closest<HTMLElement>(".sidebar-file, .file-title") || null;
   if (el === hoverTarget) return;
   hidePathHover();
-  if (!el) return;
-  const fullPath = el.dataset.fullPath || el.textContent?.trim() || "";
-  if (!fullPath || !isTruncated(el)) return;
+  if (!el || !isTruncated(el)) return;
   hoverTarget = el;
   hoverTimer = setTimeout(() => {
     if (hoverTarget === el && el.isConnected) {
-      showPathHover(el, fullPath);
+      showPathHover(el);
     }
   }, 150);
 });
