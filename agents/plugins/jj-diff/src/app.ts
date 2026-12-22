@@ -1161,7 +1161,6 @@ async function renderShellAndLoadView(viewId: string) {
           <span class="mono muted top-stats">${s.fileCount} files · <span class="stat-add">+${s.additions}</span> <span class="stat-del">-${s.deletions}</span></span>
         </div>
         <div class="toolbar">
-          <button type="button" id="btn-toggle-sidebar" class="btn${sidebarOpen ? " is-toggled" : ""}" title="Toggle file list (b)">Files</button>
           <button type="button" id="btn-toggle-wrap" class="btn${wrapLines ? " is-toggled" : ""}" title="Toggle line wrapping (w)">Wrap</button>
           <div class="segmented" role="group" aria-label="Diff layout">
             <button type="button" id="btn-unified" class="seg-btn${layoutMode === "unified" ? " is-active" : ""}">Unified</button>
@@ -1180,6 +1179,7 @@ async function renderShellAndLoadView(viewId: string) {
           .join("")}
       </div>
     </div>
+    <button type="button" id="btn-toggle-sidebar" class="sidebar-edge-toggle" title="Toggle file list (b)" aria-label="Toggle file list" aria-expanded="${sidebarOpen ? "true" : "false"}">${sidebarOpen ? "‹" : "›"}</button>
     <div id="review-bar" class="review-bar hidden"></div>
     <div id="view-content" class="content-wrap"></div>`;
 
@@ -1193,7 +1193,11 @@ async function renderShellAndLoadView(viewId: string) {
 
   document.getElementById("btn-toggle-sidebar")?.addEventListener("click", () => {
     sidebarOpen = !sidebarOpen;
-    document.getElementById("btn-toggle-sidebar")?.classList.toggle("is-toggled", sidebarOpen);
+    const btn = document.getElementById("btn-toggle-sidebar");
+    if (btn) {
+      btn.textContent = sidebarOpen ? "‹" : "›";
+      btn.setAttribute("aria-expanded", sidebarOpen ? "true" : "false");
+    }
     document.querySelector(".sidebar")?.classList.toggle("hidden", !sidebarOpen);
   });
   document.getElementById("btn-toggle-wrap")?.addEventListener("click", () => {

@@ -820,6 +820,37 @@ tr.diff-line:hover .add-cmt { display: inline-block; }
   gap: 10px;
 }
 .inline-edit-wrap { margin-top: 6px; }
+
+.sidebar-edge-toggle {
+  position: fixed;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 40;
+  width: 18px;
+  height: 44px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-sec);
+  color: var(--fg-muted);
+  border: 1px solid var(--border);
+  border-left: none;
+  border-radius: 0 7px 7px 0;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.78;
+  box-shadow: 2px 0 8px rgba(0, 0, 0, 0.18);
+  transition: opacity 0.12s, background 0.12s, color 0.12s, width 0.12s;
+}
+.sidebar-edge-toggle:hover {
+  opacity: 1;
+  width: 22px;
+  background: var(--bg-ter);
+  color: var(--fg);
+}
 `;
 
 const html = `<!DOCTYPE html>
