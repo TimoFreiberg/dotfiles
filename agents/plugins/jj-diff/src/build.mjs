@@ -251,6 +251,7 @@ html.light .tok { color: var(--shiki-light); }
 
 .sidebar {
   width: var(--sidebar-w);
+  min-width: 120px;
   flex-shrink: 0;
   position: sticky;
   top: calc(var(--sticky-offset) + 8px);
@@ -259,11 +260,25 @@ html.light .tok { color: var(--shiki-light); }
   background: var(--bg-sec);
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 8px;
+  padding: 8px 10px 8px 8px;
   display: flex;
   flex-direction: column;
   gap: 8px;
   overflow-y: auto;
+}
+.sidebar-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  border-radius: 0 8px 8px 0;
+  transition: background 0.12s;
+}
+.sidebar-resizer:hover,
+.sidebar-resizer.is-dragging {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 .sidebar-head {
   display: flex;

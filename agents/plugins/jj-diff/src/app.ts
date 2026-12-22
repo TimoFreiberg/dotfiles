@@ -92,6 +92,7 @@ let viewReqGen = 0;
 let activeViewId = "all";
 let layoutMode: "unified" | "split" = "unified";
 let sidebarOpen = false;
+let sidebarWidth = 220;
 let wrapLines = true;
 const viewCache = new Map<string, DiffView>();
 const viewedFiles = new Set<string>(); // keyed by `${viewId}:${path}`
@@ -992,6 +993,7 @@ function renderViewContent(view: DiffView) {
         </div>
         <input type="search" id="file-filter" class="filter-input" placeholder="Filter files..." />
         <nav class="sidebar-list">${sidebarItems}</nav>
+        <div class="sidebar-resizer" title="Drag to resize file list"></div>
       </aside>
       <main class="diff-main">
         ${commitBanner}
@@ -1018,6 +1020,34 @@ function renderViewContent(view: DiffView) {
     container.querySelectorAll<HTMLElement>(".sidebar-file, .file-card").forEach((el) => {
       el.classList.toggle("hidden", q !== "" && !(el.dataset.path || "").includes(q));
     });
+  });
+
+  const resizer = container.querySelector<HTMLElement>(".sidebar-resizer");
+  resizer?.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    resizer.setPointerCapture(e.pointerId);
+    resizer.classList.add("is-dragging");
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = "col-resize";
+
+    const startX = e.clientX;
+    const startW = sidebarWidth;
+    const onMove = (ev: PointerEvent) => {
+      const maxW = Math.max(180, Math.min(520, window.innerWidth - 200));
+      sidebarWidth = Math.max(120, Math.min(maxW, Math.round(startW + (ev.clientX - startX))));
+      document.documentElement.style.setProperty("--sidebar-w", `${sidebarWidth}px`);
+    };
+    const onUp = () => {
+      resizer.classList.remove("is-dragging");
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+      resizer.removeEventListener("pointermove", onMove);
+      resizer.removeEventListener("pointerup", onUp);
+      resizer.removeEventListener("pointercancel", onUp);
+    };
+    resizer.addEventListener("pointermove", onMove);
+    resizer.addEventListener("pointerup", onUp);
+    resizer.addEventListener("pointercancel", onUp);
   });
 
   observeTopChrome();
