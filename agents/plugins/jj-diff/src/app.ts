@@ -147,14 +147,12 @@ function showToast(msg: string) {
 function syncStickyOffsets() {
   const topBar = document.querySelector<HTMLElement>(".top-bar");
   const reviewBar = document.getElementById("review-bar");
-  const commitBanner = document.querySelector<HTMLElement>(".commit-banner");
   const topH = topBar ? topBar.offsetHeight : 0;
   const reviewH = reviewBar && !reviewBar.classList.contains("hidden") ? reviewBar.offsetHeight : 0;
   const chromeH = topH + reviewH;
-  const bannerH = commitBanner ? commitBanner.offsetHeight : 0;
   document.documentElement.style.setProperty("--top-bar-h", `${topH}px`);
   document.documentElement.style.setProperty("--sticky-offset", `${chromeH}px`);
-  document.documentElement.style.setProperty("--scroll-offset", `${chromeH + bannerH + 12}px`);
+  document.documentElement.style.setProperty("--scroll-offset", `${chromeH + 12}px`);
 }
 
 let topBarObserver: ResizeObserver | null = null;
