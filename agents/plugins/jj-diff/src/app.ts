@@ -547,7 +547,22 @@ function renderReviewBar() {
       );
       if (row) {
         row.closest(".file-card")?.classList.remove("is-collapsed");
-        row.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      const card = document.querySelector<HTMLElement>(
+        `.comment-card[data-item-id="${CSS.escape(target.id)}"]`
+      );
+      const scrollTarget = card || row;
+      if (scrollTarget) {
+        scrollTarget.scrollIntoView({ behavior: "smooth", block: "center" });
+        const flashEl = card || row;
+        if (flashEl) {
+          flashEl.classList.remove("is-flash");
+          void flashEl.offsetWidth;
+          flashEl.classList.add("is-flash");
+          flashEl.addEventListener("animationend", () => flashEl.classList.remove("is-flash"), {
+            once: true,
+          });
+        }
       }
     });
   });

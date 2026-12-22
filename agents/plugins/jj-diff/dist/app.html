@@ -797,6 +797,18 @@ tr.diff-line:hover .add-cmt { display: inline-block; }
   opacity: 0.65;
   border-left-color: var(--fg-muted);
 }
+.is-flash {
+  animation: comment-flash 1.1s ease-out;
+}
+@keyframes comment-flash {
+  0% {
+    background: color-mix(in srgb, var(--accent) 32%, var(--bg-sec));
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
 .comment-card-actions {
   display: inline-flex;
   align-items: center;
@@ -1096,7 +1108,7 @@ ${u.split(`
              <button type="button" id="btn-restore-attached" class="btn-link">Restore to drafts</button>
              <button type="button" id="btn-dismiss-attached" class="btn-link">Dismiss</button>
            </span>
-         </div>`:"";e.innerHTML=`${s}${i}${a}`,KP(),_p(),document.getElementById("btn-toggle-tray")?.addEventListener("click",()=>{kr=!kr,Pt()}),e.querySelectorAll(".tray-item").forEach((c)=>{c.addEventListener("click",async()=>{let u=Ee.find((m)=>m.id===c.dataset.itemId);if(!u)return;if(kr=!1,Pt(),u.viewId!==Tt)await na(u.viewId);let l=u.side==="old"?"data-old":"data-new",p=document.querySelector(`tr.diff-line[data-file="${CSS.escape(u.file)}"][${l}="${u.line}"]`);if(p)p.closest(".file-card")?.classList.remove("is-collapsed"),p.scrollIntoView({behavior:"smooth",block:"center"})})}),document.getElementById("btn-clear-drafts")?.addEventListener("click",async()=>{Ee=Ee.filter((c)=>c.status!=="draft"),sr="",kr=!1,await sa(),Pr(),Pt()}),document.getElementById("btn-handoff-composer")?.addEventListener("click",async()=>{if(!gp||!Y||t.length===0||jo)return;jo=!0,sr="",Pt();let c=Ke,u=Y,l=[...t],p=l.map((d)=>d.id),m=XZ(u,l,"");try{if(await ut.updateModelContext({content:[{type:"text",text:m,_meta:{"com.google.antigravity/ui":{label:`jj-diff review (${l.length})`}}}]}),await of(u.draftKey,p,"attached"),c===Ke){let d=new Set(p);Ee=Ee.map((f)=>d.has(f.id)?{...f,status:"attached"}:f),kr=!1,Ft(`Attached ${l.length} item(s) to chat composer.`)}}catch(d){if(c===Ke)sr=`Attach failed: ${String(d?.message||d)}`}finally{if(jo=!1,c===Ke)Pr();Pt()}}),document.getElementById("btn-restore-attached")?.addEventListener("click",async()=>{if(!Y)return;let c=Ee.filter((u)=>u.status==="attached").map((u)=>u.id);if(Ee=Ee.map((u)=>u.status==="attached"?{...u,status:"draft"}:u),gp)await ut.updateModelContext({content:[]}).catch(()=>{});await of(Y.draftKey,c,"draft"),Pr(),Pt()}),document.getElementById("btn-dismiss-attached")?.addEventListener("click",async()=>{Ee=Ee.filter((c)=>c.status!=="attached"),await sa(),Pr(),Pt()})}function eN(e){return`<tr class="comment-row"><td colspan="4">${e.map((r)=>{let n=bp(r.startLine,r.line);if(r.status==="sent"){let s=r.body||r.codePreview.trim().split(`
+         </div>`:"";e.innerHTML=`${s}${i}${a}`,KP(),_p(),document.getElementById("btn-toggle-tray")?.addEventListener("click",()=>{kr=!kr,Pt()}),e.querySelectorAll(".tray-item").forEach((c)=>{c.addEventListener("click",async()=>{let u=Ee.find((f)=>f.id===c.dataset.itemId);if(!u)return;if(kr=!1,Pt(),u.viewId!==Tt)await na(u.viewId);let l=u.side==="old"?"data-old":"data-new",p=document.querySelector(`tr.diff-line[data-file="${CSS.escape(u.file)}"][${l}="${u.line}"]`);if(p)p.closest(".file-card")?.classList.remove("is-collapsed");let m=document.querySelector(`.comment-card[data-item-id="${CSS.escape(u.id)}"]`),d=m||p;if(d){d.scrollIntoView({behavior:"smooth",block:"center"});let f=m||p;if(f)f.classList.remove("is-flash"),f.offsetWidth,f.classList.add("is-flash"),f.addEventListener("animationend",()=>f.classList.remove("is-flash"),{once:!0})}})}),document.getElementById("btn-clear-drafts")?.addEventListener("click",async()=>{Ee=Ee.filter((c)=>c.status!=="draft"),sr="",kr=!1,await sa(),Pr(),Pt()}),document.getElementById("btn-handoff-composer")?.addEventListener("click",async()=>{if(!gp||!Y||t.length===0||jo)return;jo=!0,sr="",Pt();let c=Ke,u=Y,l=[...t],p=l.map((d)=>d.id),m=XZ(u,l,"");try{if(await ut.updateModelContext({content:[{type:"text",text:m,_meta:{"com.google.antigravity/ui":{label:`jj-diff review (${l.length})`}}}]}),await of(u.draftKey,p,"attached"),c===Ke){let d=new Set(p);Ee=Ee.map((f)=>d.has(f.id)?{...f,status:"attached"}:f),kr=!1,Ft(`Attached ${l.length} item(s) to chat composer.`)}}catch(d){if(c===Ke)sr=`Attach failed: ${String(d?.message||d)}`}finally{if(jo=!1,c===Ke)Pr();Pt()}}),document.getElementById("btn-restore-attached")?.addEventListener("click",async()=>{if(!Y)return;let c=Ee.filter((u)=>u.status==="attached").map((u)=>u.id);if(Ee=Ee.map((u)=>u.status==="attached"?{...u,status:"draft"}:u),gp)await ut.updateModelContext({content:[]}).catch(()=>{});await of(Y.draftKey,c,"draft"),Pr(),Pt()}),document.getElementById("btn-dismiss-attached")?.addEventListener("click",async()=>{Ee=Ee.filter((c)=>c.status!=="attached"),await sa(),Pr(),Pt()})}function eN(e){return`<tr class="comment-row"><td colspan="4">${e.map((r)=>{let n=bp(r.startLine,r.line);if(r.status==="sent"){let s=r.body||r.codePreview.trim().split(`
 `)[0]||"(quoted)";return`
           <div class="comment-card is-sent" data-item-id="${D(r.id)}">
             <div class="comment-meta">

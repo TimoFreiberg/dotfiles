@@ -815,6 +815,18 @@ tr.diff-line:hover .add-cmt { display: inline-block; }
   opacity: 0.65;
   border-left-color: var(--fg-muted);
 }
+.is-flash {
+  animation: comment-flash 1.1s ease-out;
+}
+@keyframes comment-flash {
+  0% {
+    background: color-mix(in srgb, var(--accent) 32%, var(--bg-sec));
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
 .comment-card-actions {
   display: inline-flex;
   align-items: center;
