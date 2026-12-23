@@ -37,6 +37,13 @@ in
       source = ../../config/fish/functions;
       recursive = true;
     };
+    "fish/completions/jj.fish" = {
+      # Dynamic completion via bare `jj` so it resolves through PATH/mise and never pins a versioned install path.
+      text = ''
+        complete --keep-order --exclusive --command jj --arguments "(COMPLETE=fish jj -- (commandline --current-process --tokenize --cut-at-cursor) (commandline --current-token))"
+      '';
+      force = true;
+    };
   } // lib.optionalAttrs hasSecrets {
     "shell/local-env.sh".text = posixSecretsInit;
   };

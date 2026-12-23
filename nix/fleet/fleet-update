@@ -638,10 +638,6 @@ deploy_local_mac() {
         tail -n 20 "$mise_log" >&2
       fi
     fi
-    if command -v jj >/dev/null 2>&1; then
-      mkdir -p "$HOME/.config/fish/completions"
-      jj util completion fish >"$HOME/.config/fish/completions/jj.fish" 2>/dev/null || true
-    fi
   fi
 
   if [ -x "$UPDATE_AGENT_CLIS_BIN" ]; then
@@ -877,10 +873,6 @@ if command -v mise >/dev/null 2>&1 && [ -f "$HOME/.config/mise/config.toml" ]; t
       tail -n 20 "$mise_log" >&2
     fi
     rm -f "$mise_log"
-  fi
-  if command -v jj >/dev/null 2>&1; then
-    mkdir -p "$HOME/.config/fish/completions"
-    jj util completion fish >"$HOME/.config/fish/completions/jj.fish" 2>/dev/null || true
   fi
 fi
 
