@@ -12,9 +12,19 @@ yourself and disclose any requested independent review you couldn't run.
 Use the `delegate` skill to launch a writer from `docs`. Give the writer the
 draft or source material, the reader and purpose, what readers already know,
 and absolute paths to this file and [references/voice.md](references/voice.md).
-Leave length and style to the writer. Apply “Reducing tensorprose” below,
-giving the relevant section of `voice.md` precedence. Verify claims against
-the evidence.
+For PR descriptions, explicitly brief the writer to target a short,
+high-level description following the length targets in `voice.md` (1–3
+sentences by default; 2–3 short paragraphs for complex changes). Have the
+writer return an optional chat-only `Left out:` line outside the draft body
+listing 0–3 close-call topics (1–5 words each, no explanations; omit the line
+when nothing qualifies) that the author might reasonably want restored
+(caller-visible edge cases, caveats, or tradeoffs—never routine diff mechanics
+or blockers/serious risks, which belong in the body). Never include `Left out:`
+in the PR body, even when opening or updating a PR directly. If the author asks
+to add a listed topic, add one sentence or clause without re-expanding the
+rest. Otherwise leave length and style to the writer unless the caller
+specified them. Apply “Reducing tensorprose” below, giving the relevant section
+of `voice.md` precedence. Verify claims against the evidence.
 
 For a range (default to the current change), polish changed comments, docs,
 and commit messages for someone who knows the product but not this change.

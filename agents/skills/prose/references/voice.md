@@ -13,9 +13,9 @@ results, or follow-ups, and don't claim "I tested" for checks you didn't run
 yourself.
 
 Contractions, "we", and parentheses (for caveats and qualifiers) are normal.
-Length follows the content: a detailed causal chain or caveat is worth the
-words, and a one-line subject with no body is fine for a trivial change. Stop
-when the useful information ends; no wrap-up.
+Except in PR descriptions, length follows the content: a detailed causal chain
+or caveat is worth the words, and a one-line subject with no body is fine for a
+trivial change. Stop when the useful information ends; no wrap-up.
 
 Cut context the reader already has, how a result was found, and reassurance.
 
@@ -46,64 +46,38 @@ much rarer.
 
 ## PR descriptions
 
-Keep it succinct: cover only high-level surface/behavior changes, critical
-non-obvious contracts or caveats, and a short *why* when the change isn't
-self-explanatory. Aim for short paragraphs (1–3 sentences each).
+**Default to 1–3 sentences (15–70 words), even for several hundred lines.** For
+a complex change with several behavior changes or a rollout risk, aim for 2–3
+short paragraphs (~100–160 words). Diff size alone doesn't earn more prose;
+only go longer when a PR genuinely bundles multiple independent surface changes
+(e.g. a set of distinct user-facing flags or standalone fixes) or complex
+rollout constraints. If over target, delete whole points rather than
+compressing sentences.
 
-Open directly on the change when naming it makes the gap obvious, or on a
-one-sentence problem or ticket reference when it doesn't. Skip recapping how
-the codebase currently works for a teammate who already knows it. No
-"## Summary" heading unless the template demands it. Use "I" for the author's
-own decisions and ask reviewers direct questions. Bullets only for genuinely
-separate changes or known issues. End with whatever is last and useful: a
-limitation, a test result, a question.
+Write for a teammate reading the diff. Open directly on what changes (or a
+one-sentence problem/ticket link when needed). Use plain paragraphs: no headings,
+no `Notes for reviewers` section, and no bullet lists unless the PR bundles
+genuinely separate standalone changes or a required template demands it. Delete
+template sections that don't apply.
+
+- **Include:** caller- or operator-visible behavior changes, surprising
+  defaults or special values, critical caveats, and blockers/release holds
+  (first). Mention testing only when reviewers can't see it (perf runs, manual
+  checks, canaries).
+- **Leave in the diff or code comments:** internal wiring, arithmetic/clamping
+  formulas, file paths, symbol/variant enumerations, automated test lists,
+  commit structure (unless a noisy generated/temp commit should be skipped),
+  standard language/wire mechanics, unchanged behavior, and reassurance. State
+  each fact once.
+- **Questions, not defenses:** ask a direct question inline only when a choice
+  is genuinely open to feedback ("I went with X instead of Y, lmk if you'd
+  prefer Y"). Omit settled design choices; don't defend them in the PR body.
 
 > Load the widget index once at startup instead of on every request. This cut
 > startup time by about 15% in my test (probably less with a small store).
 >
 > I left the old cleanup path in place for now. Should we remove it in a
 > separate PR?
-
-Reviewers read the description next to the diff, which already shows the
-plumbing. Describe what changes for the person running or calling it, the
-risks, and what's blocking the merge, not the code:
-
-- Summarize categories instead of enumerating variants, functions, types, or
-  files, and skip internal field/storage names and file paths next to symbols
-  (without a deep link, reviewers use symbol search). "Supports
-  `set_read_timeout` across blocking socket types" beats listing every struct,
-  trait, and enum variant. Use the shortest name that's unambiguous next to
-  the diff (`TimedOut`, not `io::ErrorKind::TimedOut`) and drop module paths.
-  Per-variant edge cases and design reasons (a lifetime invariant, why a
-  union) go in code comments, not the PR.
-- For a new option, field, or flag, state its default and any special values
-  ("`None` disables it, `0` fails immediately") instead of justifying why it
-  exists when the name makes that obvious. If you also ask reviewers about a
-  design choice, don't argue it earlier in the description.
-- State caller-visible effects, not internal wiring. Don't narrate how shared
-  helpers, macros, or runtime quirks produce a behavior (put those in code
-  comments). State the resulting behavior in a sentence.
-- Describe the full change, not the commit structure. Don't mention commit
-  counts ("across 3 commits"), per-commit breakdowns, or "review commit by
-  commit" unless there's a genuine outlier (like a noisy mechanical or
-  generated commit to skip, or a stacked commit that will drop on rebase).
-- Put blockers and release holds (dependencies, "don't release beyond canary
-  until…") near the top, and state each fact once, not again in a later
-  section.
-- Delete template sections that don't apply instead of filling them with
-  "None, because…".
-- Never list automated tests that were run or skipped. The forge UI and test
-  files already show that. Report only testing the reviewer can't see: perf
-  runs, manual checks, canaries.
-- Mention only what a reviewer wouldn't assume. Skip expected or unchanged
-  behavior, obvious scope limits, and defensive negatives ("Read-only, doesn't
-  deploy anything", "Adds no `unwrap` on input paths"), and don't tell
-  reviewers where to focus ("X is the main thing to check:", just state the
-  point).
-- Don't explain standard language, library, or wire-format mechanics (e.g.
-  how Rust `Option` or protobuf `optional` fields behave on the wire).
-- Skip reasons the reader can work out. "Depends on #11, which has to merge
-  first" needs no "because we pin its head (full SHA)".
 
 ## Code comments
 

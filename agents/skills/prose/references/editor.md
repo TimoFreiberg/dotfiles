@@ -17,8 +17,13 @@ section of `voice.md`. The latter takes precedence.
    are easy to follow. Preserve emphasis, certainty, qualifications and
    deliberate voice. Flag ambiguous facts, unsupported claims and terms the
    codebase doesn't use. Never invent missing facts.
-3. For PR descriptions, flag paragraphs that could be halved without losing
-   a user-visible change, critical caveat or non-obvious reason.
+3. For PR descriptions, check the whole draft against the `voice.md` length
+   targets. Flag excess length, unrequested headings or `Notes for reviewers`
+   sections, defenses of settled choices (keep only genuine reviewer
+   questions), diff/formula narration, and repeated facts. Recommend
+   deleting whole sentences or paragraphs before compressing them, and
+   don't request additions unless a blocker or caller-visible risk is
+   missing (name what to cut in exchange).
 
 Report only issues with a specific reader impact or a governing style rule.
 Put the most consequential first. Locate each by section, line or short
