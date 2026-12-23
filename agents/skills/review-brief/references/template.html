@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>__TITLE__</title>
+  __TAILWIND_SCRIPT__
+  <style>
+    __LAVISH_THEME__
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      background: var(--background);
+      color: var(--foreground);
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    @media (min-width: 640px) { body { padding: 24px; } }
+    code, pre, .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    code {
+      color: var(--code-foreground, var(--foreground));
+      font-size: 0.92em;
+    }
+    .shell { max-width: 1152px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 20px;
+      min-width: 0;
+    }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .between { justify-content: space-between; }
+    .xs { font-size: 12px; }
+    .sm { font-size: 13px; }
+    .muted { color: var(--muted-foreground); }
+    .title { font-size: 18px; font-weight: 600; line-height: 1.35; margin: 10px 0 0; }
+    .section-title { font-size: 14px; font-weight: 600; margin: 0; }
+    .pill {
+      display: inline-flex; align-items: center;
+      padding: 2px 8px; border-radius: 6px; font-size: 12px;
+      border: 1px solid var(--border); color: var(--muted-foreground);
+      background: var(--background);
+    }
+    .pill-primary { background: var(--primary); color: var(--primary-foreground); border-color: transparent; border-radius: 999px; font-weight: 500; }
+    .sev-critical, .sev-high, .tone-err {
+      color: var(--error); border-color: color-mix(in srgb, var(--error) 35%, transparent);
+      background: color-mix(in srgb, var(--error) 12%, transparent);
+    }
+    .sev-medium, .tone-warn {
+      color: var(--warning); border-color: color-mix(in srgb, var(--warning) 35%, transparent);
+      background: color-mix(in srgb, var(--warning) 12%, transparent);
+    }
+    .sev-low, .tone-ok {
+      color: var(--secondary-foreground, var(--foreground));
+      border-color: var(--border);
+      background: var(--secondary, var(--background));
+    }
+    .label-ok { color: var(--success); font-weight: 600; }
+    .label-warn { color: var(--warning); font-weight: 600; }
+    .label-err { color: var(--error); font-weight: 600; }
+
+    .strip-grid, .offpath-grid {
+      display: grid; grid-template-columns: 1fr; gap: 10px; margin-top: 12px;
+    }
+    @media (min-width: 768px) {
+      .strip-grid, .offpath-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    .subbox {
+      padding: 10px 12px; border-radius: 8px;
+      background: var(--background); border: 1px solid var(--border);
+      font-size: 12px; min-width: 0;
+    }
+    .seg {
+      display: inline-flex; padding: 2px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--background);
+    }
+    .seg button, .btn {
+      font: inherit; font-size: 12px; cursor: pointer;
+      border-radius: 6px; padding: 4px 10px; border: 1px solid transparent;
+      background: transparent; color: var(--muted-foreground);
+    }
+    .seg button.active {
+      background: var(--primary); color: var(--primary-foreground); font-weight: 500;
+    }
+    .btn {
+      border-color: var(--border); background: var(--card); color: var(--foreground);
+    }
+    .btn:hover { border-color: var(--primary); }
+    .btn.active {
+      border-color: var(--primary);
+      background: color-mix(in srgb, var(--primary) 15%, transparent);
+      color: var(--primary); font-weight: 500;
+    }
+    .btn.cleared { border-color: var(--success); color: var(--success); }
+
+    .flow-row { display: flex; align-items: stretch; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+    .flow-node {
+      min-width: 165px; flex: 1 1 0; padding: 12px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--background);
+      display: flex; flex-direction: column; justify-content: space-between; gap: 8px;
+      transition: border-color 0.15s;
+    }
+    .flow-node.changed { border-color: color-mix(in srgb, var(--warning) 55%, var(--border)); }
+    .flow-node.clickable { cursor: pointer; }
+    .flow-node.clickable:hover, .flow-node.selected {
+      border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary);
+    }
+    .flow-arrow { display: flex; align-items: center; color: var(--muted-foreground); user-select: none; }
+    .pin {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px; font-weight: 600; padding: 2px 6px; border-radius: 5px;
+      border: 1px solid var(--border); cursor: pointer;
+    }
+    .pin.active { outline: 2px solid var(--foreground); outline-offset: 1px; }
+
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
+    th, td { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted-foreground); font-weight: 600; }
+
+    .workbench { display: grid; grid-template-columns: 1fr; gap: 18px; min-width: 0; }
+    @media (min-width: 1024px) {
+      .workbench { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
+    }
+    .queue-item {
+      padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--background); cursor: pointer; display: flex; align-items: flex-start; gap: 8px;
+      transition: border-color 0.15s;
+    }
+    .queue-item:hover { border-color: var(--muted-foreground); }
+    .queue-item.selected {
+      border-color: var(--primary);
+      background: color-mix(in srgb, var(--primary) 6%, var(--background));
+    }
+    .queue-item.done { opacity: 0.6; }
+    .queue-item.done .q-title { text-decoration: line-through; }
+    .queue-item input[type="checkbox"] { margin-top: 2px; accent-color: var(--primary); }
+    .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    pre.hunk {
+      margin: 0; padding: 12px; border-radius: 8px;
+      background: var(--background); border: 1px solid var(--border);
+      overflow-x: auto; font-size: 12px; line-height: 1.55;
+      color: var(--code-foreground, var(--foreground));
+    }
+    details.draft {
+      border-radius: 8px; border: 1px solid var(--border);
+      background: var(--background); padding: 10px 12px; font-size: 12px;
+    }
+    details.draft summary { cursor: pointer; font-weight: 500; }
+    .hidden { display: none !important; }
+    .stack { display: flex; flex-direction: column; gap: 10px; }
+    .stack-md { display: flex; flex-direction: column; gap: 14px; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <!-- SLOT 1: ORIENT HEADER -->
+    <header class="card" id="slot-orient"></header>
+
+    <!-- SLOT 2: ADAPTIVE HERO VISUAL -->
+    <section class="card stack-md" id="slot-hero"></section>
+
+    <!-- SLOT 3: UNIFIED SIGN-OFF QUEUE & INSPECTOR -->
+    <div class="workbench" id="slot-workbench">
+      <aside class="card stack">
+        <div class="row between">
+          <div>
+            <h2 class="section-title">Sign-Off Queue</h2>
+            <span id="progress-text" class="xs mono muted"></span>
+          </div>
+          <div class="row" style="gap:4px">
+            <button id="f-all" class="btn" onclick="setFilter('all')">All</button>
+            <button id="f-open" class="btn" onclick="setFilter('open')">Open</button>
+            <button id="f-high" class="btn" onclick="setFilter('high')">High/Med</button>
+          </div>
+        </div>
+        <div id="queue-list" class="stack" style="gap:8px"></div>
+      </aside>
+      <main class="card stack-md" id="inspector"></main>
+    </div>
+
+    <!-- SLOT 4: OFF-PATH & COVERAGE STRIP -->
+    <section class="card" id="slot-offpath"></section>
+  </div>
+
+  <script>
+    const DATA = __DATA_JSON__;
+    let activeId = (DATA.items[0] && DATA.items[0].id) || null;
+    let activeHero = (DATA.hero && DATA.hero.views && DATA.hero.views[0] && DATA.hero.views[0].id) || null;
+    let filterMode = 'all';
+    const cleared = new Set();
+
+    function esc(s) {
+      return String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function fmt(s) {
+      return esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
+    }
+
+    function sevClass(sev) {
+      const k = String(sev || 'low').toLowerCase();
+      if (k === 'critical') return 'sev-critical';
+      if (k === 'high') return 'sev-high';
+      if (k === 'medium' || k === 'med') return 'sev-medium';
+      return 'sev-low';
+    }
+
+    function sevCounts() {
+      const counts = { Critical: 0, High: 0, Medium: 0, Low: 0 };
+      for (const it of DATA.items || []) {
+        const k = String(it.severity || 'Low').toLowerCase();
+        if (k === 'critical') counts.Critical++;
+        else if (k === 'high') counts.High++;
+        else if (k === 'medium' || k === 'med') counts.Medium++;
+        else counts.Low++;
+      }
+      return Object.entries(counts)
+        .filter(([, n]) => n > 0)
+        .map(([k, n]) => `<span class="pill ${sevClass(k)} mono">${n} ${k === 'Medium' ? 'Med' : k}</span>`)
+        .join('');
+    }
+
+    function renderOrient() {
+      const intentTone = DATA.intent_level === 'err' ? 'tone-err'
+        : DATA.intent_level === 'warn' ? 'tone-warn' : '';
+      const strip = (DATA.strip || []).map(cell => {
+        const cls = cell.tone === 'err' ? 'label-err'
+          : cell.tone === 'warn' ? 'label-warn' : 'label-ok';
+        return `<div class="subbox"><span class="${cls}">${esc(cell.label)}:</span> <span class="muted">${fmt(cell.text)}</span></div>`;
+      }).join('');
+
+      document.getElementById('slot-orient').innerHTML = `
+        <div class="row between">
+          <div class="row">
+            <span class="pill pill-primary">Review Brief</span>
+            <span class="xs mono muted">${esc(DATA.scope)}</span>
+            ${DATA.intent_match ? `<span class="pill ${intentTone}">Intent match: ${esc(DATA.intent_match)}</span>` : ''}
+          </div>
+          <div class="row">
+            ${sevCounts()}
+            ${DATA.diff_stats ? `<span class="xs mono muted">${esc(DATA.diff_stats)}</span>` : ''}
+          </div>
+        </div>
+        <h1 class="title">${fmt(DATA.headline)}</h1>
+        ${strip ? `<div class="strip-grid">${strip}</div>` : ''}
+      `;
+    }
+
+    function pinButton(id) {
+      const it = (DATA.items || []).find(x => x.id === id);
+      const cls = it ? sevClass(it.severity) : 'sev-low';
+      return `<button class="pin ${cls} ${id === activeId ? 'active' : ''}" onclick="event.stopPropagation(); selectItem('${esc(id)}')">${esc(id)}</button>`;
+    }
+
+    function renderHero() {
+      const hero = DATA.hero;
+      const el = document.getElementById('slot-hero');
+      if (!hero || !hero.views || !hero.views.length) {
+        el.classList.add('hidden');
+        return;
+      }
+      const tabs = hero.views.length > 1
+        ? `<div class="seg">${hero.views.map(v =>
+            `<button class="${v.id === activeHero ? 'active' : ''}" onclick="setHero('${esc(v.id)}')">${esc(v.label)}</button>`
+          ).join('')}</div>`
+        : '';
+
+      const view = hero.views.find(v => v.id === activeHero) || hero.views[0];
+      let body = '';
+      if (view.kind === 'flow') {
+        const nodes = (view.stages || []).map((s, idx) => {
+          const pins = s.pins || [];
+          const hasActive = pins.includes(activeId);
+          const click = pins.length ? `onclick="selectItem('${esc(pins[0])}')"` : '';
+          const arrow = idx < view.stages.length - 1 ? `<div class="flow-arrow">→</div>` : '';
+          return `
+            <div ${click} class="flow-node ${s.changed ? 'changed' : ''} ${pins.length ? 'clickable' : ''} ${hasActive ? 'selected' : ''}">
+              <div>
+                <div class="xs" style="font-weight:600">${fmt(s.title)}</div>
+                <div class="xs muted" style="margin-top:2px">${fmt(s.sub)}</div>
+              </div>
+              <div class="row" style="gap:4px; min-height:22px">
+                ${pins.length ? pins.map(pinButton).join('') : `<span class="xs muted" style="opacity:0.6">${esc(s.empty_label || 'unchanged')}</span>`}
+              </div>
+            </div>${arrow}
+          `;
+        }).join('');
+        body = `<div class="flow-row">${nodes}</div>`;
+      } else if (view.kind === 'table') {
+        const head = (view.columns || []).map(c => `<th>${fmt(c)}</th>`).join('') + (view.has_pins === false ? '' : '<th>Pins</th>');
+        const rows = (view.rows || []).map(r => {
+          const cells = (r.cells || []).map(c => `<td>${fmt(c)}</td>`).join('');
+          const pins = view.has_pins === false ? '' : `<td><div class="row" style="gap:4px">${(r.pins || []).map(pinButton).join('')}</div></td>`;
+          return `<tr>${cells}${pins}</tr>`;
+        }).join('');
+        body = `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+      } else if (view.kind === 'html') {
+        body = view.html || '';
+      }
+
+      const note = view.note ? `<div class="xs muted">${fmt(view.note)}</div>` : '';
+      el.innerHTML = `
+        <div class="row between">
+          <div>
+            <h2 class="section-title">${esc(hero.title || 'Overview')}</h2>
+            ${hero.subtitle ? `<div class="xs muted">${fmt(hero.subtitle)}</div>` : ''}
+          </div>
+          ${tabs}
+        </div>
+        ${body}
+        ${note}
+      `;
+    }
+
+    function setHero(id) {
+      activeHero = id;
+      renderHero();
+    }
+
+    function setFilter(f) {
+      filterMode = f;
+      ['all', 'open', 'high'].forEach(k => {
+        document.getElementById('f-' + k).classList.toggle('active', k === f);
+      });
+      renderQueue();
+    }
+
+    function toggleCleared(id) {
+      if (cleared.has(id)) cleared.delete(id);
+      else cleared.add(id);
+      renderQueue();
+      renderInspector();
+    }
+
+    function selectItem(id) {
+      activeId = id;
+      renderHero();
+      renderQueue();
+      renderInspector();
+    }
+    window.selectItem = selectItem;
+
+    function renderQueue() {
+      const items = DATA.items || [];
+      document.getElementById('progress-text').textContent = `${cleared.size} / ${items.length} cleared`;
+      const visible = items.filter(it => {
+        if (filterMode === 'open') return !cleared.has(it.id);
+        if (filterMode === 'high') {
+          const s = String(it.severity || '').toLowerCase();
+          return s === 'critical' || s === 'high' || s === 'medium' || s === 'med';
+        }
+        return true;
+      });
+      const el = document.getElementById('queue-list');
+      if (!visible.length) {
+        el.innerHTML = `<div class="xs muted" style="padding:12px;text-align:center">No items match this filter.</div>`;
+        return;
+      }
+      el.innerHTML = visible.map(it => {
+        const done = cleared.has(it.id);
+        return `
+          <div class="queue-item ${it.id === activeId ? 'selected' : ''} ${done ? 'done' : ''}" onclick="selectItem('${esc(it.id)}')">
+            <input type="checkbox" ${done ? 'checked' : ''} onclick="event.stopPropagation(); toggleCleared('${esc(it.id)}')" aria-label="Mark ${esc(it.id)} cleared" />
+            <div style="min-width:0;flex:1;gap:4px" class="stack">
+              <div class="row between xs">
+                <div class="row" style="gap:6px">
+                  <span class="mono" style="font-weight:600">${esc(it.id)}</span>
+                  <span class="pill ${sevClass(it.severity)}">${esc(it.severity)}</span>
+                </div>
+                <span class="muted">${esc(it.evidence || '')}</span>
+              </div>
+              <div class="xs q-title" style="font-weight:500">${fmt(it.title)}</div>
+              <div class="xs mono muted truncate">${esc(it.file || '')}</div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function copyText(text, btnId) {
+      navigator.clipboard?.writeText(text);
+      const b = document.getElementById(btnId);
+      if (b) {
+        const orig = b.textContent;
+        b.textContent = 'Copied';
+        setTimeout(() => { b.textContent = orig; }, 1400);
+      }
+    }
+
+    function renderInspector() {
+      const items = DATA.items || [];
+      const el = document.getElementById('inspector');
+      if (!items.length) {
+        el.innerHTML = `<div class="xs muted">No sign-off items.</div>`;
+        return;
+      }
+      const it = items.find(x => x.id === activeId) || items[0];
+      const done = cleared.has(it.id);
+      const hunk = it.hunk ? `<pre class="hunk">${esc(it.hunk)}</pre>` : '';
+      const draft = it.draft ? `
+        <details class="draft">
+          <summary>Draft PR comment for ${esc(it.id)} (expand to copy)</summary>
+          <p class="muted" style="margin:8px 0">${fmt(it.draft)}</p>
+          <button id="copy-draft-${esc(it.id)}" class="btn" onclick="copyText((DATA.items.find(x=>x.id==='${esc(it.id)}')||{}).draft||'', 'copy-draft-${esc(it.id)}')">Copy draft comment</button>
+        </details>` : '';
+
+      el.innerHTML = `
+        <div class="row between xs">
+          <div class="row">
+            <span class="mono" style="font-weight:600;font-size:14px">${esc(it.id)}</span>
+            <span class="pill ${sevClass(it.severity)}">${esc(it.severity)}</span>
+            ${it.evidence ? `<span class="pill">${esc(it.evidence)}</span>` : ''}
+          </div>
+          <div class="row">
+            ${it.file ? `<button id="copy-loc-${esc(it.id)}" class="btn mono muted" onclick="copyText('${esc(it.file)}', 'copy-loc-${esc(it.id)}')">${esc(it.file)}</button>` : ''}
+            <button class="btn ${done ? 'cleared' : ''}" onclick="toggleCleared('${esc(it.id)}')">${done ? '✓ Cleared' : 'Mark cleared'}</button>
+          </div>
+        </div>
+        <h3 style="margin:0;font-size:16px;font-weight:600">${fmt(it.title)}</h3>
+        ${hunk}
+        <div class="subbox stack" style="gap:6px">
+          ${it.question ? `<div><strong>Sign-off question: </strong>${fmt(it.question)}</div>` : ''}
+          ${it.consequence ? `<div class="muted"><strong>Why it matters: </strong>${fmt(it.consequence)}</div>` : ''}
+        </div>
+        ${draft}
+      `;
+    }
+
+    function renderOffPath() {
+      const cards = DATA.off_path || [];
+      const el = document.getElementById('slot-offpath');
+      if (!cards.length) {
+        el.classList.add('hidden');
+        return;
+      }
+      el.innerHTML = `
+        <div class="row between">
+          <h2 class="section-title">After This Merges &amp; Coverage Limits</h2>
+          <span class="xs muted">Off-path changes and what was skimmed</span>
+        </div>
+        <div class="offpath-grid">
+          ${cards.map(c => `
+            <div class="subbox">
+              <div style="font-weight:600;margin-bottom:4px">${esc(c.title)}</div>
+              <div class="muted">${fmt(c.text)}</div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    renderOrient();
+    renderHero();
+    setFilter('all');
+    renderInspector();
+    renderOffPath();
+  </script>
+</body>
+</html>
