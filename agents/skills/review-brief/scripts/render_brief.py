@@ -7,9 +7,8 @@ import json
 import sys
 from pathlib import Path
 
-TAILWIND_SCRIPT = (
-    '<script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>'
-)
+VALID_SEVERITIES = {"critical", "high", "medium", "med", "low", "decision"}
+VALID_VIEW_KINDS = {"flow", "table", "html"}
 
 LAVISH_DARK_THEME = """
     :root {
@@ -71,7 +70,7 @@ SCHEMA_EXAMPLE = {
                 "id": "custom",
                 "label": "Custom Visual",
                 "kind": "html",
-                "html": "<div>Any custom HTML/SVG calling selectItem('Q1')</div>",
+                "html": '<button type="button" data-select-item="Q1">Inspect Q1</button>',
             },
         ],
     },
@@ -95,17 +94,118 @@ SCHEMA_EXAMPLE = {
 }
 
 
+def validate(data: object) -> tuple[list[str], list[str]]:
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    if not isinstance(data, dict):
+        return ["root JSON value must be an object"], warnings
+
+    items = data.get("items")
+    if not isinstance(items, list):
+        return ["'items' must be a list (use [] for a clean review)"], warnings
+
+    seen_ids: set[str] = set()
+    for idx, item in enumerate(items):
+        if not isinstance(item, dict):
+            errors.append(f"items[{idx}] must be an object")
+            continue
+        item_id = item.get("id")
+        if not isinstance(item_id, str) or not item_id.strip():
+            errors.append(f"items[{idx}].id must be a non-empty string")
+        elif item_id in seen_ids:
+            errors.append(f"duplicate item id: {item_id!r}")
+        else:
+            seen_ids.add(item_id)
+
+        if not isinstance(item.get("title"), str) or not item["title"].strip():
+            errors.append(f"items[{idx}].title must be a non-empty string")
+
+        sev = str(item.get("severity", "")).strip().lower()
+        if sev not in VALID_SEVERITIES:
+            errors.append(
+                f"items[{idx}].severity {item.get('severity')!r} not in {sorted(VALID_SEVERITIES)}"
+            )
+
+        hunk = item.get("hunk")
+        if isinstance(hunk, str) and len(hunk.splitlines()) > 15:
+            warnings.append(
+                f"warning: {item_id or f'items[{idx}]'} hunk has {len(hunk.splitlines())} lines (recommended <= 15)"
+            )
+
+    hero = data.get("hero")
+    if hero is not None:
+        if not isinstance(hero, dict):
+            errors.append("'hero' must be an object when present")
+        else:
+            views = hero.get("views", [])
+            if not isinstance(views, list):
+                errors.append("'hero.views' must be a list")
+            else:
+                for vidx, view in enumerate(views):
+                    if not isinstance(view, dict):
+                        errors.append(f"hero.views[{vidx}] must be an object")
+                        continue
+                    kind = view.get("kind")
+                    if kind not in VALID_VIEW_KINDS:
+                        errors.append(
+                            f"hero.views[{vidx}].kind {kind!r} not in {sorted(VALID_VIEW_KINDS)}"
+                        )
+                        continue
+                    if kind == "flow":
+                        stages = view.get("stages", [])
+                        if not isinstance(stages, list):
+                            errors.append(f"hero.views[{vidx}].stages must be a list")
+                            continue
+                        for sidx, stage in enumerate(stages):
+                            pins = stage.get("pins", []) if isinstance(stage, dict) else []
+                            if not isinstance(pins, list):
+                                errors.append(f"hero.views[{vidx}].stages[{sidx}].pins must be a list")
+                                continue
+                            for pin in pins:
+                                if pin not in seen_ids:
+                                    errors.append(
+                                        f"dangling pin {pin!r} in hero.views[{vidx}].stages[{sidx}]"
+                                    )
+                    elif kind == "table":
+                        rows = view.get("rows", [])
+                        if not isinstance(rows, list):
+                            errors.append(f"hero.views[{vidx}].rows must be a list")
+                            continue
+                        for ridx, row in enumerate(rows):
+                            pins = row.get("pins", []) if isinstance(row, dict) else []
+                            if not isinstance(pins, list):
+                                errors.append(f"hero.views[{vidx}].rows[{ridx}].pins must be a list")
+                                continue
+                            for pin in pins:
+                                if pin not in seen_ids:
+                                    errors.append(
+                                        f"dangling pin {pin!r} in hero.views[{vidx}].rows[{ridx}]"
+                                    )
+
+    for key in ("strip", "off_path"):
+        val = data.get(key)
+        if val is not None and not isinstance(val, list):
+            errors.append(f"{key!r} must be a list when present")
+
+    return errors, warnings
+
+
 def render(data: dict, lavish: bool = False) -> str:
     template_path = Path(__file__).resolve().parent.parent / "references" / "template.html"
     template = template_path.read_text(encoding="utf-8")
 
-    # Escape </script> inside JSON so inline script tag cannot terminate early.
-    safe_json = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+    # Escape every '<' and JS line separators so inline JSON can never break out of <script>.
+    safe_json = (
+        json.dumps(data, ensure_ascii=False)
+        .replace("<", "\\u003c")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
     title = html.escape(str(data.get("title") or data.get("scope") or "Review Brief"))
 
     out = template
     out = out.replace("__TITLE__", title)
-    out = out.replace("__TAILWIND_SCRIPT__", "" if lavish else TAILWIND_SCRIPT)
     out = out.replace("__LAVISH_THEME__", LAVISH_DARK_THEME if lavish else "")
     out = out.replace("__DATA_JSON__", safe_json)
     return out
@@ -135,9 +235,18 @@ def main() -> int:
         parser.error("input JSON path (or '-') is required unless --schema is set")
 
     raw = sys.stdin.read() if args.input == "-" else Path(args.input).read_text(encoding="utf-8")
-    data = json.loads(raw)
-    if not isinstance(data, dict) or "items" not in data:
-        print("error: input JSON must be an object containing an 'items' list", file=sys.stderr)
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        print(f"error: invalid JSON: {exc}", file=sys.stderr)
+        return 2
+
+    errors, warnings = validate(data)
+    for w in warnings:
+        print(w, file=sys.stderr)
+    if errors:
+        for e in errors:
+            print(f"error: {e}", file=sys.stderr)
         return 2
 
     rendered = render(data, lavish=args.lavish)

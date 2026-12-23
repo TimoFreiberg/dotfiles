@@ -4,7 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>__TITLE__</title>
-  __TAILWIND_SCRIPT__
   <style>
     __LAVISH_THEME__
     *, *::before, *::after { box-sizing: border-box; }
@@ -37,7 +36,6 @@
     .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .between { justify-content: space-between; }
     .xs { font-size: 12px; }
-    .sm { font-size: 13px; }
     .muted { color: var(--muted-foreground); }
     .title { font-size: 18px; font-weight: 600; line-height: 1.35; margin: 10px 0 0; }
     .section-title { font-size: 14px; font-weight: 600; margin: 0; }
@@ -55,6 +53,10 @@
     .sev-medium, .tone-warn {
       color: var(--warning); border-color: color-mix(in srgb, var(--warning) 35%, transparent);
       background: color-mix(in srgb, var(--warning) 12%, transparent);
+    }
+    .sev-decision {
+      color: var(--primary); border-color: color-mix(in srgb, var(--primary) 35%, transparent);
+      background: color-mix(in srgb, var(--primary) 12%, transparent);
     }
     .sev-low, .tone-ok {
       color: var(--secondary-foreground, var(--foreground));
@@ -107,15 +109,19 @@
       transition: border-color 0.15s;
     }
     .flow-node.changed { border-color: color-mix(in srgb, var(--warning) 55%, var(--border)); }
-    .flow-node.clickable { cursor: pointer; }
-    .flow-node.clickable:hover, .flow-node.selected {
+    .flow-node.selected {
       border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary);
     }
+    .flow-stage-btn {
+      font: inherit; text-align: left; background: none; border: 0; padding: 0;
+      color: inherit; cursor: pointer; width: 100%;
+    }
+    .flow-stage-btn:disabled { cursor: default; }
     .flow-arrow { display: flex; align-items: center; color: var(--muted-foreground); user-select: none; }
     .pin {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 12px; font-weight: 600; padding: 2px 6px; border-radius: 5px;
-      border: 1px solid var(--border); cursor: pointer;
+      border: 1px solid var(--border); cursor: pointer; background: var(--background);
     }
     .pin.active { outline: 2px solid var(--foreground); outline-offset: 1px; }
 
@@ -130,7 +136,7 @@
     }
     .queue-item {
       padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border);
-      background: var(--background); cursor: pointer; display: flex; align-items: flex-start; gap: 8px;
+      background: var(--background); display: flex; align-items: flex-start; gap: 8px;
       transition: border-color 0.15s;
     }
     .queue-item:hover { border-color: var(--muted-foreground); }
@@ -140,15 +146,25 @@
     }
     .queue-item.done { opacity: 0.6; }
     .queue-item.done .q-title { text-decoration: line-through; }
-    .queue-item input[type="checkbox"] { margin-top: 2px; accent-color: var(--primary); }
+    .queue-item input[type="checkbox"] { margin-top: 2px; accent-color: var(--primary); cursor: pointer; }
+    .queue-select {
+      font: inherit; text-align: left; background: none; border: 0; padding: 0;
+      color: inherit; cursor: pointer; min-width: 0; flex: 1;
+      display: flex; flex-direction: column; gap: 4px;
+    }
     .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
     pre.hunk {
-      margin: 0; padding: 12px; border-radius: 8px;
+      margin: 0; padding: 10px 12px; border-radius: 8px;
       background: var(--background); border: 1px solid var(--border);
       overflow-x: auto; font-size: 12px; line-height: 1.55;
       color: var(--code-foreground, var(--foreground));
     }
+    .diff-line { display: block; padding: 0 4px; border-radius: 3px; }
+    .diff-add { color: var(--success); background: color-mix(in srgb, var(--success) 10%, transparent); }
+    .diff-del { color: var(--error); background: color-mix(in srgb, var(--error) 10%, transparent); }
+    .diff-hdr { color: var(--muted-foreground); }
+
     details.draft {
       border-radius: 8px; border: 1px solid var(--border);
       background: var(--background); padding: 10px 12px; font-size: 12px;
@@ -161,13 +177,9 @@
 </head>
 <body>
   <div class="shell">
-    <!-- SLOT 1: ORIENT HEADER -->
     <header class="card" id="slot-orient"></header>
-
-    <!-- SLOT 2: ADAPTIVE HERO VISUAL -->
     <section class="card stack-md" id="slot-hero"></section>
-
-    <!-- SLOT 3: UNIFIED SIGN-OFF QUEUE & INSPECTOR -->
+    <section class="card hidden" id="slot-clean"></section>
     <div class="workbench" id="slot-workbench">
       <aside class="card stack">
         <div class="row between">
@@ -176,33 +188,53 @@
             <span id="progress-text" class="xs mono muted"></span>
           </div>
           <div class="row" style="gap:4px">
-            <button id="f-all" class="btn" onclick="setFilter('all')">All</button>
-            <button id="f-open" class="btn" onclick="setFilter('open')">Open</button>
-            <button id="f-high" class="btn" onclick="setFilter('high')">High/Med</button>
+            <button type="button" id="f-all" class="btn" data-set-filter="all">All</button>
+            <button type="button" id="f-open" class="btn" data-set-filter="open">Open</button>
           </div>
         </div>
         <div id="queue-list" class="stack" style="gap:8px"></div>
       </aside>
       <main class="card stack-md" id="inspector"></main>
     </div>
-
-    <!-- SLOT 4: OFF-PATH & COVERAGE STRIP -->
     <section class="card" id="slot-offpath"></section>
   </div>
 
   <script>
     const DATA = __DATA_JSON__;
-    let activeId = (DATA.items[0] && DATA.items[0].id) || null;
-    let activeHero = (DATA.hero && DATA.hero.views && DATA.hero.views[0] && DATA.hero.views[0].id) || null;
+    const ITEMS = Array.isArray(DATA.items) ? DATA.items : [];
+    const STORAGE_KEY = 'review-brief:' + (DATA.scope || DATA.title || 'default') + ':' + ITEMS.map(i => i.id + ':' + (i.title || '').length).join(',');
+
+    let activeId = ITEMS[0] ? ITEMS[0].id : null;
+    let activeHero = (DATA.hero && Array.isArray(DATA.hero.views) && DATA.hero.views[0]) ? DATA.hero.views[0].id : null;
     let filterMode = 'all';
-    const cleared = new Set();
+    const cleared = loadCleared();
+
+    function loadCleared() {
+      const s = new Set();
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          for (const id of JSON.parse(raw)) {
+            if (ITEMS.some(i => i.id === id)) s.add(id);
+          }
+        }
+      } catch (_) {}
+      return s;
+    }
+
+    function saveCleared() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify([...cleared]));
+      } catch (_) {}
+    }
 
     function esc(s) {
       return String(s ?? '')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
 
     function fmt(s) {
@@ -214,16 +246,21 @@
       if (k === 'critical') return 'sev-critical';
       if (k === 'high') return 'sev-high';
       if (k === 'medium' || k === 'med') return 'sev-medium';
+      if (k === 'decision') return 'sev-decision';
       return 'sev-low';
     }
 
     function sevCounts() {
-      const counts = { Critical: 0, High: 0, Medium: 0, Low: 0 };
-      for (const it of DATA.items || []) {
+      if (!ITEMS.length) {
+        return '<span class="pill tone-ok mono">0 findings</span>';
+      }
+      const counts = { Critical: 0, High: 0, Medium: 0, Decision: 0, Low: 0 };
+      for (const it of ITEMS) {
         const k = String(it.severity || 'Low').toLowerCase();
         if (k === 'critical') counts.Critical++;
         else if (k === 'high') counts.High++;
         else if (k === 'medium' || k === 'med') counts.Medium++;
+        else if (k === 'decision') counts.Decision++;
         else counts.Low++;
       }
       return Object.entries(counts)
@@ -259,21 +296,21 @@
     }
 
     function pinButton(id) {
-      const it = (DATA.items || []).find(x => x.id === id);
+      const it = ITEMS.find(x => x.id === id);
       const cls = it ? sevClass(it.severity) : 'sev-low';
-      return `<button class="pin ${cls} ${id === activeId ? 'active' : ''}" onclick="event.stopPropagation(); selectItem('${esc(id)}')">${esc(id)}</button>`;
+      return `<button type="button" class="pin ${cls} ${id === activeId ? 'active' : ''}" data-select-item="${esc(id)}">${esc(id)}</button>`;
     }
 
     function renderHero() {
       const hero = DATA.hero;
       const el = document.getElementById('slot-hero');
-      if (!hero || !hero.views || !hero.views.length) {
+      if (!hero || !Array.isArray(hero.views) || !hero.views.length) {
         el.classList.add('hidden');
         return;
       }
       const tabs = hero.views.length > 1
         ? `<div class="seg">${hero.views.map(v =>
-            `<button class="${v.id === activeHero ? 'active' : ''}" onclick="setHero('${esc(v.id)}')">${esc(v.label)}</button>`
+            `<button type="button" class="${v.id === activeHero ? 'active' : ''}" data-set-hero="${esc(v.id)}">${esc(v.label)}</button>`
           ).join('')}</div>`
         : '';
 
@@ -281,18 +318,19 @@
       let body = '';
       if (view.kind === 'flow') {
         const nodes = (view.stages || []).map((s, idx) => {
-          const pins = s.pins || [];
+          const pins = Array.isArray(s.pins) ? s.pins : [];
           const hasActive = pins.includes(activeId);
-          const click = pins.length ? `onclick="selectItem('${esc(pins[0])}')"` : '';
-          const arrow = idx < view.stages.length - 1 ? `<div class="flow-arrow">→</div>` : '';
+          const arrow = idx < view.stages.length - 1 ? '<div class="flow-arrow">→</div>' : '';
+          const fallbackLabel = s.empty_label || (s.changed ? 'changed · no pins' : 'unchanged');
+          const stageData = pins.length ? `data-select-item="${esc(pins[0])}"` : 'disabled';
           return `
-            <div ${click} class="flow-node ${s.changed ? 'changed' : ''} ${pins.length ? 'clickable' : ''} ${hasActive ? 'selected' : ''}">
-              <div>
+            <div class="flow-node ${s.changed ? 'changed' : ''} ${hasActive ? 'selected' : ''}" data-stage-pins="${esc(pins.join(','))}">
+              <button type="button" class="flow-stage-btn" ${stageData}>
                 <div class="xs" style="font-weight:600">${fmt(s.title)}</div>
                 <div class="xs muted" style="margin-top:2px">${fmt(s.sub)}</div>
-              </div>
+              </button>
               <div class="row" style="gap:4px; min-height:22px">
-                ${pins.length ? pins.map(pinButton).join('') : `<span class="xs muted" style="opacity:0.6">${esc(s.empty_label || 'unchanged')}</span>`}
+                ${pins.length ? pins.map(pinButton).join('') : `<span class="xs muted" style="opacity:0.65">${esc(fallbackLabel)}</span>`}
               </div>
             </div>${arrow}
           `;
@@ -324,57 +362,51 @@
       `;
     }
 
-    function setHero(id) {
-      activeHero = id;
-      renderHero();
-    }
-
-    function setFilter(f) {
-      filterMode = f;
-      ['all', 'open', 'high'].forEach(k => {
-        document.getElementById('f-' + k).classList.toggle('active', k === f);
+    function syncHeroSelection() {
+      const el = document.getElementById('slot-hero');
+      el.querySelectorAll('[data-select-item]').forEach(btn => {
+        if (btn.classList.contains('pin')) {
+          btn.classList.toggle('active', btn.dataset.selectItem === activeId);
+        }
       });
-      renderQueue();
+      el.querySelectorAll('[data-stage-pins]').forEach(node => {
+        const pins = (node.dataset.stagePins || '').split(',').filter(Boolean);
+        node.classList.toggle('selected', activeId !== null && pins.includes(activeId));
+      });
     }
 
-    function toggleCleared(id) {
-      if (cleared.has(id)) cleared.delete(id);
-      else cleared.add(id);
-      renderQueue();
-      renderInspector();
+    function visibleItems() {
+      return ITEMS.filter(it => filterMode !== 'open' || !cleared.has(it.id));
     }
 
-    function selectItem(id) {
-      activeId = id;
-      renderHero();
-      renderQueue();
-      renderInspector();
+    function reconcileSelection() {
+      const vis = visibleItems();
+      if (!vis.length) {
+        activeId = null;
+      } else if (!vis.some(it => it.id === activeId)) {
+        activeId = vis[0].id;
+      }
     }
-    window.selectItem = selectItem;
 
     function renderQueue() {
-      const items = DATA.items || [];
-      document.getElementById('progress-text').textContent = `${cleared.size} / ${items.length} cleared`;
-      const visible = items.filter(it => {
-        if (filterMode === 'open') return !cleared.has(it.id);
-        if (filterMode === 'high') {
-          const s = String(it.severity || '').toLowerCase();
-          return s === 'critical' || s === 'high' || s === 'medium' || s === 'med';
-        }
-        return true;
+      document.getElementById('progress-text').textContent = `${cleared.size} / ${ITEMS.length} cleared`;
+      ['all', 'open'].forEach(k => {
+        const btn = document.getElementById('f-' + k);
+        if (btn) btn.classList.toggle('active', k === filterMode);
       });
+      const vis = visibleItems();
       const el = document.getElementById('queue-list');
-      if (!visible.length) {
-        el.innerHTML = `<div class="xs muted" style="padding:12px;text-align:center">No items match this filter.</div>`;
+      if (!vis.length) {
+        el.innerHTML = '<div class="xs muted" style="padding:12px;text-align:center">All items cleared. Switch to All to review again.</div>';
         return;
       }
-      el.innerHTML = visible.map(it => {
+      el.innerHTML = vis.map(it => {
         const done = cleared.has(it.id);
         return `
-          <div class="queue-item ${it.id === activeId ? 'selected' : ''} ${done ? 'done' : ''}" onclick="selectItem('${esc(it.id)}')">
-            <input type="checkbox" ${done ? 'checked' : ''} onclick="event.stopPropagation(); toggleCleared('${esc(it.id)}')" aria-label="Mark ${esc(it.id)} cleared" />
-            <div style="min-width:0;flex:1;gap:4px" class="stack">
-              <div class="row between xs">
+          <div class="queue-item ${it.id === activeId ? 'selected' : ''} ${done ? 'done' : ''}">
+            <input type="checkbox" ${done ? 'checked' : ''} data-toggle-clear="${esc(it.id)}" aria-label="Mark ${esc(it.id)} cleared" />
+            <button type="button" class="queue-select" data-select-item="${esc(it.id)}">
+              <div class="row between xs" style="width:100%">
                 <div class="row" style="gap:6px">
                   <span class="mono" style="font-weight:600">${esc(it.id)}</span>
                   <span class="pill ${sevClass(it.severity)}">${esc(it.severity)}</span>
@@ -382,38 +414,37 @@
                 <span class="muted">${esc(it.evidence || '')}</span>
               </div>
               <div class="xs q-title" style="font-weight:500">${fmt(it.title)}</div>
-              <div class="xs mono muted truncate">${esc(it.file || '')}</div>
-            </div>
+              <div class="xs mono muted truncate" style="width:100%">${esc(it.file || '')}</div>
+            </button>
           </div>
         `;
       }).join('');
     }
 
-    function copyText(text, btnId) {
-      navigator.clipboard?.writeText(text);
-      const b = document.getElementById(btnId);
-      if (b) {
-        const orig = b.textContent;
-        b.textContent = 'Copied';
-        setTimeout(() => { b.textContent = orig; }, 1400);
-      }
+    function renderHunk(raw) {
+      const lines = String(raw).split('\n').map(line => {
+        const cls = line.startsWith('+') && !line.startsWith('+++') ? 'diff-add'
+          : line.startsWith('-') && !line.startsWith('---') ? 'diff-del'
+          : (line.startsWith('@@') || line.startsWith('//')) ? 'diff-hdr' : '';
+        return `<span class="diff-line ${cls}">${esc(line)}</span>`;
+      }).join('');
+      return `<pre class="hunk">${lines}</pre>`;
     }
 
     function renderInspector() {
-      const items = DATA.items || [];
       const el = document.getElementById('inspector');
-      if (!items.length) {
-        el.innerHTML = `<div class="xs muted">No sign-off items.</div>`;
+      const it = ITEMS.find(x => x.id === activeId);
+      if (!it) {
+        el.innerHTML = '<div class="xs muted">No open sign-off item selected.</div>';
         return;
       }
-      const it = items.find(x => x.id === activeId) || items[0];
       const done = cleared.has(it.id);
-      const hunk = it.hunk ? `<pre class="hunk">${esc(it.hunk)}</pre>` : '';
+      const hunk = it.hunk ? renderHunk(it.hunk) : '';
       const draft = it.draft ? `
         <details class="draft">
           <summary>Draft PR comment for ${esc(it.id)} (expand to copy)</summary>
           <p class="muted" style="margin:8px 0">${fmt(it.draft)}</p>
-          <button id="copy-draft-${esc(it.id)}" class="btn" onclick="copyText((DATA.items.find(x=>x.id==='${esc(it.id)}')||{}).draft||'', 'copy-draft-${esc(it.id)}')">Copy draft comment</button>
+          <button type="button" class="btn" data-copy-draft="${esc(it.id)}">Copy draft comment</button>
         </details>` : '';
 
       el.innerHTML = `
@@ -424,8 +455,8 @@
             ${it.evidence ? `<span class="pill">${esc(it.evidence)}</span>` : ''}
           </div>
           <div class="row">
-            ${it.file ? `<button id="copy-loc-${esc(it.id)}" class="btn mono muted" onclick="copyText('${esc(it.file)}', 'copy-loc-${esc(it.id)}')">${esc(it.file)}</button>` : ''}
-            <button class="btn ${done ? 'cleared' : ''}" onclick="toggleCleared('${esc(it.id)}')">${done ? '✓ Cleared' : 'Mark cleared'}</button>
+            ${it.file ? `<button type="button" class="btn mono muted" data-copy-file="${esc(it.id)}">${esc(it.file)}</button>` : ''}
+            <button type="button" class="btn ${done ? 'cleared' : ''}" data-toggle-clear="${esc(it.id)}">${done ? '✓ Cleared' : 'Mark cleared'}</button>
           </div>
         </div>
         <h3 style="margin:0;font-size:16px;font-weight:600">${fmt(it.title)}</h3>
@@ -436,6 +467,35 @@
         </div>
         ${draft}
       `;
+    }
+
+    function selectItem(id, scrollIfNarrow) {
+      if (!ITEMS.some(x => x.id === id)) return;
+      if (filterMode === 'open' && cleared.has(id)) {
+        filterMode = 'all';
+      }
+      activeId = id;
+      syncHeroSelection();
+      renderQueue();
+      renderInspector();
+      if (scrollIfNarrow && window.innerWidth < 1024) {
+        document.getElementById('inspector').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }
+    window.selectItem = selectItem;
+
+    async function copyWithFeedback(text, btn) {
+      const orig = btn.textContent;
+      try {
+        if (!navigator.clipboard || !navigator.clipboard.writeText) {
+          throw new Error('Clipboard unavailable');
+        }
+        await navigator.clipboard.writeText(text);
+        btn.textContent = 'Copied';
+      } catch (_) {
+        btn.textContent = 'Copy unavailable';
+      }
+      setTimeout(() => { btn.textContent = orig; }, 1500);
     }
 
     function renderOffPath() {
@@ -461,10 +521,75 @@
       `;
     }
 
+    document.addEventListener('click', ev => {
+      const heroBtn = ev.target.closest('[data-set-hero]');
+      if (heroBtn) {
+        activeHero = heroBtn.dataset.setHero;
+        renderHero();
+        return;
+      }
+      const fltBtn = ev.target.closest('[data-set-filter]');
+      if (fltBtn) {
+        filterMode = fltBtn.dataset.setFilter;
+        reconcileSelection();
+        syncHeroSelection();
+        renderQueue();
+        renderInspector();
+        return;
+      }
+      const clrEl = ev.target.closest('[data-toggle-clear]');
+      if (clrEl && clrEl.tagName !== 'INPUT') {
+        const id = clrEl.dataset.toggleClear;
+        if (cleared.has(id)) cleared.delete(id); else cleared.add(id);
+        saveCleared();
+        reconcileSelection();
+        syncHeroSelection();
+        renderQueue();
+        renderInspector();
+        return;
+      }
+      const selEl = ev.target.closest('[data-select-item]');
+      if (selEl) {
+        const fromHero = Boolean(selEl.closest('#slot-hero'));
+        selectItem(selEl.dataset.selectItem, fromHero || window.innerWidth < 1024);
+        return;
+      }
+      const copyDraftBtn = ev.target.closest('[data-copy-draft]');
+      if (copyDraftBtn) {
+        const it = ITEMS.find(x => x.id === copyDraftBtn.dataset.copyDraft);
+        if (it && it.draft) copyWithFeedback(it.draft, copyDraftBtn);
+        return;
+      }
+      const copyFileBtn = ev.target.closest('[data-copy-file]');
+      if (copyFileBtn) {
+        const it = ITEMS.find(x => x.id === copyFileBtn.dataset.copyFile);
+        if (it && it.file) copyWithFeedback(it.file, copyFileBtn);
+      }
+    });
+
+    document.addEventListener('change', ev => {
+      const cb = ev.target.closest('input[type="checkbox"][data-toggle-clear]');
+      if (!cb) return;
+      const id = cb.dataset.toggleClear;
+      if (cb.checked) cleared.add(id); else cleared.delete(id);
+      saveCleared();
+      reconcileSelection();
+      syncHeroSelection();
+      renderQueue();
+      renderInspector();
+    });
+
     renderOrient();
     renderHero();
-    setFilter('all');
-    renderInspector();
+    if (!ITEMS.length) {
+      document.getElementById('slot-workbench').classList.add('hidden');
+      const clean = document.getElementById('slot-clean');
+      clean.classList.remove('hidden');
+      clean.innerHTML = '<div class="xs muted"><strong>No sign-off items.</strong> Review the overview above and coverage limits below.</div>';
+    } else {
+      renderQueue();
+      renderInspector();
+    }
     renderOffPath();
   </script>
 </body>
