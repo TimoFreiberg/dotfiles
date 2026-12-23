@@ -20,7 +20,11 @@ If the host provides a plan artifact or template, write into it instead of
 creating a second document or competing headings. Choose a review level per the
 `review-tiers` skill and include the directive "Execute with the `orchestrator`
 skill (review level: <level>)." near the top of the plan (opening line when the
-template allows it). Ensure the plan contains:
+template allows it). Ensure the plan opens with a compact **Approval brief** (≤40 lines) separating
+what needs the operator's attention (production changes, customer-visible
+shifts, operator duties, unconfirmed agent defaults, authorization boundary)
+from already-decided choices, with the full execution spec below. Ensure the
+plan contains:
 
 - Acceptance criteria, naming how each will be checked (lasting test, one-off
   command or script, or human check).
@@ -92,3 +96,11 @@ the reviewer after any round that fixed a critical or high finding, giving
 later rounds only the plan diff, earlier findings, and rebuttals. At the
 level's round cap, or when findings go in circles, ask the operator. A fix that
 changes a consequential decision goes back to the operator too.
+
+In Antigravity, for every non-trivial plan, after the Markdown plan review
+converges, read [references/antigravity-html.md](references/antigravity-html.md)
+and produce a standalone HTML review artifact derived from the canonical
+Markdown plan, then verify it with one fast pass using
+[references/html-reviewer.md](references/html-reviewer.md). When the operator
+comments on the HTML, update the canonical Markdown plan first, then regenerate
+the HTML to match.
