@@ -41,8 +41,11 @@ home-manager switch --flake "path:$HOME/.config/nix/local#default"
   path: use `$HOME`. The username varies across machines (`timo`, `tfreiberg`)
 - No private identifying info, API keys, secrets, or work-specific details in
   this repo. It's public.
-- In hook scripts and configs, use `$HOME` not `~` (tilde doesn't expand in
-  most non-shell contexts like JSON config, Python, permission rule patterns)
+- Generate hook configs through Home Manager using `config.dotfiles.repoDir`
+  and `${pkgs.python3}/bin/python3` rather than referencing `$HOME` at runtime
+  (a session exporting a temporary `HOME` breaks global hooks). Elsewhere in
+  scripts and configs, use `$HOME` not `~` (tilde doesn't expand in most
+  non-shell contexts like JSON config, Python, permission rule patterns).
 
 ## Version Control
 

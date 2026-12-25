@@ -1,7 +1,59 @@
 { config, lib, pkgs, ... }:
+let
+  loadLocalContextCmd = "${pkgs.python3}/bin/python3 \"${config.dotfiles.repoDir}/agents/hooks/load-local-agent-context.py\"";
+  ensurePlanTaskCmd = "${pkgs.python3}/bin/python3 \"${config.dotfiles.repoDir}/agents/hooks/ensure-plan-task-skill.py\"";
+in
 {
   xdg.configFile = {
-    "polytoken/hooks.json".source = ../../config/polytoken/hooks.json;
+    "polytoken/hooks.json".text = builtins.toJSON [
+      {
+        name = "load-local-agent-context-at-start";
+        event = "session_start";
+        handler.bash = loadLocalContextCmd;
+      }
+      {
+        name = "load-local-agent-context-after-clear";
+        event = "post_clear";
+        handler.bash = loadLocalContextCmd;
+      }
+      {
+        name = "load-local-agent-context-after-compaction";
+        event = "post_compaction";
+        handler.bash = loadLocalContextCmd;
+      }
+      {
+        name = "ensure-plan-task-on-turn";
+        event = "pre_model_turn";
+        handler.bash = ensurePlanTaskCmd;
+      }
+      {
+        name = "track-plan-task-skill-load";
+        event = "pre_tool_use";
+        matcher = "skill";
+        handler.bash = ensurePlanTaskCmd;
+      }
+      {
+        name = "require-plan-task-before-write-plan";
+        event = "pre_tool_use";
+        matcher = "write_plan";
+        handler.bash = ensurePlanTaskCmd;
+      }
+      {
+        name = "track-plan-task-user-ref";
+        event = "pre_user_prompt";
+        handler.bash = ensurePlanTaskCmd;
+      }
+      {
+        name = "reset-plan-task-after-clear";
+        event = "post_clear";
+        handler.bash = ensurePlanTaskCmd;
+      }
+      {
+        name = "reset-plan-task-after-compaction";
+        event = "post_compaction";
+        handler.bash = ensurePlanTaskCmd;
+      }
+    ];
     "polytoken/skills".source = ../../agents/skills;
     "polytoken/themes".source = ../../config/polytoken/themes;
     "pi/agent/agents/general-purpose.md".source = ../../agents/agents/general-purpose.md;
@@ -29,7 +81,7 @@
         SessionStart = [
           {
             type = "command";
-            command = "${pkgs.python3}/bin/python3 \"${config.dotfiles.repoDir}/agents/hooks/load-local-agent-context.py\"";
+            command = loadLocalContextCmd;
           }
         ];
       };
@@ -37,7 +89,7 @@
         PreInvocation = [
           {
             type = "command";
-            command = "${pkgs.python3}/bin/python3 \"${config.dotfiles.repoDir}/agents/hooks/ensure-plan-task-skill.py\"";
+            command = ensurePlanTaskCmd;
           }
         ];
       };
