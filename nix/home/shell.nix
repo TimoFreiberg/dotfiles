@@ -59,7 +59,7 @@ in
     enable = true;
     shellAbbrs = {
       ":q" = "exit"; cal = "cal -3 -w -m"; g = "git"; l1 = "ls -1A";
-      rsup = "rustup update; cargo sweep --installed -r ~/src";
+      rsup = "rustup update";
       vimup = "nvim +PlugClean +PlugInstall +PlugUpdate";
       tp = "trash"; t = "tmux"; v = "vim"; c = "cargo"; tn = "tmux-new"; pt = "polytoken-wrap";
       ptc = "polytoken-wrap continue"; ptn = "polytoken-wrap new";

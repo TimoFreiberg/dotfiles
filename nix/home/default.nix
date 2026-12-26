@@ -52,7 +52,7 @@ in {
     # jj is installed via mise; keep Home Manager managing only its config.
     programs.jujutsu.package = null;
     home.packages = with pkgs; [
-      _1password-cli bun cargo-binstall cargo-nextest cargo-sweep curl delta eza fd gh git jq just mise neovim
+      _1password-cli bun cargo-binstall cargo-nextest curl delta eza fd gh git jq just mise neovim
       nodejs ripgrep ripgrep-all rustup shellcheck tig tokei trash-cli uv zstd
       custom.lavish-axi
     ];
