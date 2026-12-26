@@ -30,6 +30,8 @@ Use the host’s interactive question tool when available. Put your recommended 
 
 Before offering choices, check the decision. Are at least two reasonable, and would choosing between them materially change the work? **You may skip the tool call** if you discover that the alternatives were manufactured and no real decision remains. Do not use that permission to skip necessary approval or an unresolved user preference. If you need the user's input but there are no useful predefined choices, ask a focused free-text question rather than inventing options.
 
+When two plausible interpretations of a behavior produce different observable outcomes, pose the smallest concrete distinguishing input with the candidate outcomes (“Under input X, should behavior be A or B?”) instead of an abstract prose question. Once the user chooses, preserve that case as a lasting regression or property test (or an acceptance criterion in the plan) where practical.
+
 If you use the host’s question tool, put the complete briefing in the question or its context field: repeat the question, viable choices if any, relevant findings, constraints, and trade-offs. The panel may replace the conversation view. The preview does not substitute for the briefing. If the tool is unavailable, ask the focused question in conversation and wait when the answer is needed to proceed.
 
 Stop when the decisions needed for the next step are settled. Carry forward the agreed scope, what success looks like, the governing rules, and any assumptions that still matter. Reopen a decision if later evidence changes its premises.
