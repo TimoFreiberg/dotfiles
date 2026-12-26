@@ -104,3 +104,13 @@ Markdown plan, then verify it with one fast pass using
 [references/html-reviewer.md](references/html-reviewer.md). When the operator
 comments on the HTML, update the canonical Markdown plan first, then regenerate
 the HTML to match.
+
+In Polytome, for non-trivial plans (especially changes with ~5+ concepts or
+interacting decisions), read
+[references/polytome-planner.md](references/polytome-planner.md) and produce a
+self-contained interactive change planner (`scratch/planner.html`, embedded via
+`<agent-embed>`) derived from the canonical Markdown plan. You may generate it
+either after the Markdown plan review converges or earlier during planning when
+interacting decisions need visual exploration. When the operator returns
+decisions or comments from the planner, update the canonical Markdown plan
+first, then regenerate the HTML to match.
