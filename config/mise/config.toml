@@ -6,6 +6,7 @@ minimum_release_age = "24h"
 claude = { version = "latest", minimum_release_age = "0s" }
 codex = { version = "latest", minimum_release_age = "0s" }
 jj = { version = "latest", minimum_release_age = "24h" }
+"npm:t3" = { version = "latest", minimum_release_age = "24h" }
 "github:TimoFreiberg/jj-conflict-workspace" = { version = "latest", minimum_release_age = "0s" }
 
 [tools."http:polytoken"]
