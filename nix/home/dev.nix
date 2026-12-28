@@ -149,4 +149,69 @@ in {
     Timer = { OnCalendar = "weekly"; Persistent = true; };
     Install.WantedBy = [ "timers.target" ];
   };
+  launchd.agents.t3code = lib.mkIf (cfg.t3Server.enable && pkgs.stdenv.hostPlatform.isDarwin) {
+    enable = true;
+    config = {
+      ProgramArguments = [ "${config.home.homeDirectory}/.local/share/mise/shims/t3" "serve" ] ++ cfg.t3Server.extraArgs;
+      KeepAlive = true;
+      RunAtLoad = true;
+      WorkingDirectory = config.home.homeDirectory;
+      StandardOutPath = "${config.home.homeDirectory}/Library/Logs/t3code.log";
+      StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/t3code.log";
+      EnvironmentVariables = {
+        HOME = config.home.homeDirectory;
+        XDG_CONFIG_HOME = config.xdg.configHome;
+        XDG_DATA_HOME = config.xdg.dataHome;
+        DISABLE_AUTOUPDATER = "1";
+        PATH = lib.concatStringsSep ":" [
+          "${cfg.repoDir}/bin"
+          "${config.home.profileDirectory}/bin"
+          "/nix/var/nix/profiles/default/bin"
+          "${config.home.homeDirectory}/.local/share/mise/shims"
+          "${config.home.homeDirectory}/.local/bin"
+          "${config.home.homeDirectory}/.cargo/bin"
+          "${config.home.homeDirectory}/.bun/bin"
+          "${config.home.homeDirectory}/bin"
+          "/opt/homebrew/bin"
+          "/usr/local/bin"
+          "/usr/bin"
+          "/bin"
+          "/usr/sbin"
+          "/sbin"
+        ];
+      };
+    };
+  };
+  systemd.user.services.t3code = lib.mkIf (cfg.t3Server.enable && pkgs.stdenv.hostPlatform.isLinux) {
+    Unit = {
+      Description = "T3 Code background server";
+      After = [ "network-online.target" ];
+    };
+    Service = {
+      Type = "simple";
+      ExecStart = lib.escapeShellArgs ([ "${config.home.homeDirectory}/.local/share/mise/shims/t3" "serve" ] ++ cfg.t3Server.extraArgs);
+      WorkingDirectory = config.home.homeDirectory;
+      Restart = "on-failure";
+      RestartSec = 5;
+      Environment = [
+        "PATH=${lib.concatStringsSep ":" [
+          "${cfg.repoDir}/bin"
+          "${config.home.profileDirectory}/bin"
+          "/nix/var/nix/profiles/default/bin"
+          "${config.home.homeDirectory}/.local/share/mise/shims"
+          "${config.home.homeDirectory}/.local/bin"
+          "${config.home.homeDirectory}/.cargo/bin"
+          "${config.home.homeDirectory}/.bun/bin"
+          "${config.home.homeDirectory}/bin"
+          "/usr/local/bin"
+          "/usr/bin"
+          "/bin"
+        ]}"
+        "XDG_CONFIG_HOME=${config.xdg.configHome}"
+        "XDG_DATA_HOME=${config.xdg.dataHome}"
+        "DISABLE_AUTOUPDATER=1"
+      ];
+    };
+    Install.WantedBy = [ "default.target" ];
+  };
 }

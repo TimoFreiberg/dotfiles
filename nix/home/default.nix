@@ -33,6 +33,14 @@ in {
     };
     user.name = lib.mkOption { type = lib.types.str; description = "Jujutsu author name."; };
     user.email = lib.mkOption { type = lib.types.str; description = "Jujutsu author email."; };
+    t3Server = {
+      enable = lib.mkEnableOption "persistent T3 Code background server";
+      extraArgs = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ "--lan" ];
+        description = "Extra arguments passed to `t3 serve`.";
+      };
+    };
   };
 
   config = {
