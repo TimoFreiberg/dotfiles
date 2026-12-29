@@ -1,0 +1,171 @@
+:root {
+  --codex-ui:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --codex-outline: rgba(26, 28, 31, 0.12);
+  --codex-active: rgba(26, 28, 31, 0.065);
+}
+.dark {
+  --codex-outline: rgba(255, 255, 255, 0.105);
+  --codex-active: rgba(255, 255, 255, 0.075);
+}
+body,
+[data-slot="sidebar"],
+[data-chat-header],
+[data-chat-composer-form],
+.chat-markdown,
+[data-user-message-bubble] {
+  font-family: var(--codex-ui) !important;
+  -webkit-font-smoothing: antialiased;
+}
+.chat-markdown,
+[data-user-message-bubble] {
+  font-size: 14px;
+  line-height: 1.55;
+}
+[data-chat-header],
+[data-slot="sidebar"] {
+  font-size: 14px;
+  letter-spacing: -0.012em;
+}
+[data-slot="sidebar"] svg.lucide,
+[data-chat-composer-form] svg.lucide {
+  stroke-width: 1.65;
+}
+@media (min-width: 960px) {
+  [data-slot="sidebar-wrapper"][style*="--sidebar-width: 256px;"] {
+    --sidebar-width: 275px !important;
+  }
+  [data-thread-item] > [role="button"] {
+    border-radius: 9px !important;
+  }
+  [data-thread-item] > [aria-current="page"] {
+    background: var(--codex-active) !important;
+    box-shadow: none !important;
+  }
+  [data-thread-item]
+    > [role="button"]
+    > div:first-child:has([data-slot="project-monogram"]) {
+    height: auto !important;
+    padding: 6px 11px !important;
+  }
+  [data-thread-item]
+    > [role="button"]
+    > div:first-child:has([data-slot="project-monogram"])
+    > div {
+    margin-top: 0;
+    line-height: 18px;
+  }
+  [data-thread-item] > [role="button"] > div > div > span[dir] {
+    font-size: 14px;
+    letter-spacing: -0.015em;
+    font-weight: 500;
+  }
+  [data-thread-item] [data-slot="project-monogram"] {
+    width: 14px;
+    height: 14px;
+  }
+}
+[data-slot="composer-host"],
+[data-slot="composer-host"]::after,
+[data-slot="composer-host"]::before,
+[data-chat-composer-main-surface],
+[data-chat-composer-surface] {
+  border-radius: 22px !important;
+}
+[data-slot="composer-host"] {
+  box-shadow:
+    0 3px 12px rgba(0, 0, 0, 0.045),
+    0 1px 3px rgba(0, 0, 0, 0.035) !important;
+}
+[data-chat-composer-body] {
+  padding: 14px 16px 10px !important;
+}
+.composer-tiptap,
+.composer-tiptap + div {
+  font-family: var(--codex-ui) !important;
+  font-size: 14px !important;
+  line-height: 21px !important;
+  letter-spacing: -0.008em;
+}
+.composer-tiptap {
+  min-height: 36px !important;
+}
+[data-chat-composer-footer] {
+  margin-top: 8px !important;
+}
+[data-chat-composer-footer] button {
+  border-radius: 999px !important;
+  font-family: var(--codex-ui);
+  font-size: 13px;
+}
+[data-chat-composer-footer] button[type="submit"] {
+  width: 28px;
+  height: 28px;
+}
+/* T3 default rows put project and status first, title second, metadata last.
+   Keep the status and activity badges alongside the title. */
+@media (min-width: 768px) {
+  [data-thread-item] {
+    padding-block: 1px;
+    contain-intrinsic-size: auto 36px !important;
+  }
+  [data-thread-item] > [role="button"] {
+    border-radius: 8px !important;
+  }
+  [data-thread-item]
+    > [role="button"]
+    > div:first-child:has(> div:nth-child(2) > span[dir]):has(
+      > div:first-child > span:last-child
+    ) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-items: center;
+    column-gap: 0;
+    height: auto !important;
+    padding: 7px 10px !important;
+    & > div:first-child {
+      display: contents;
+    }
+    & > div:first-child > div:first-child {
+      grid-area: 1/1;
+      margin: 0;
+      padding: 0;
+      gap: 0;
+    }
+    & > div:first-child > div:first-child > span[dir],
+    & > div:first-child > div:first-child > span:empty {
+      display: none;
+    }
+    & [data-slot="project-monogram"] {
+      margin-right: 9px;
+      opacity: 0.85;
+    }
+    & > div:first-child > span:last-child {
+      grid-area: 1/4;
+      margin-left: 8px;
+      font-size: 12px;
+    }
+    & > div:nth-child(2) {
+      grid-area: 1/2;
+      margin: 0;
+      padding: 0;
+    }
+    & > div:nth-child(2) > span[dir] {
+      font-size: 13px;
+      font-weight: 400;
+      letter-spacing: -0.01em;
+      line-height: 20px;
+    }
+    & > div:nth-child(3) {
+      grid-area: 1/3;
+      margin: 0;
+      padding: 0;
+      gap: 3px;
+    }
+    & > div:nth-child(3) > span:first-child:has(> svg + span[dir]),
+    & > div:nth-child(3) > span:empty,
+    & > div:nth-child(3) > span[aria-hidden="true"]:last-child {
+      display: none;
+    }
+  }
+}

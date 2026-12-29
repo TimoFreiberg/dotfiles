@@ -149,6 +149,16 @@ in {
     Timer = { OnCalendar = "weekly"; Persistent = true; };
     Install.WantedBy = [ "timers.target" ];
   };
+  # T3 ignores symlinked themes. Publish a regular file without changing the
+  # selected theme on each machine (t3 theme set codex-desktop).
+  home.activation.installT3Theme = let
+    theme = lib.importJSON ../../config/t3/codex-desktop.json // {
+      css = builtins.readFile ../../config/t3/codex-desktop.css;
+    };
+    file = pkgs.writeText "codex-desktop.json" (builtins.toJSON theme);
+  in lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    run ${pkgs.coreutils}/bin/install -Dm600 ${file} "${config.home.homeDirectory}/.t3/userdata/themes/codex-desktop.json"
+  '';
   launchd.agents.t3code = lib.mkIf (cfg.t3Server.enable && pkgs.stdenv.hostPlatform.isDarwin) {
     enable = true;
     config = {
