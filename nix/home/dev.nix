@@ -157,7 +157,16 @@ in {
     };
     file = pkgs.writeText "codex-desktop.json" (builtins.toJSON theme);
   in lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    run ${pkgs.coreutils}/bin/install -Dm600 ${file} "${config.home.homeDirectory}/.t3/userdata/themes/codex-desktop.json"
+    t3Data="${config.home.homeDirectory}/.t3/userdata"
+    t3Theme="$t3Data/themes/codex-desktop.json"
+    run ${pkgs.coreutils}/bin/install -Dm600 ${file} "$t3Theme"
+    # Before T3's first launch there is no ID. Leave all icons visible then.
+    if [[ -f "$t3Data/environment-id" ]]; then
+      t3Id=$(<"$t3Data/environment-id")
+      if [[ "$t3Id" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+        run ${pkgs.gnused}/bin/sed -i "s/__LOCAL_ENVIRONMENT_ID__/$t3Id/g" "$t3Theme"
+      fi
+    fi
   '';
   launchd.agents.t3code = lib.mkIf (cfg.t3Server.enable && pkgs.stdenv.hostPlatform.isDarwin) {
     enable = true;

@@ -112,6 +112,43 @@ body,
   [data-thread-item] > [role="button"] {
     border-radius: 8px !important;
   }
+  /* Two-line folder rows supply badges that compact mode omits. Move them
+     between the title and the time without changing the folder indentation. */
+  [data-testid="sidebar-row-folder"]:has(> div:nth-child(2)) {
+    flex-direction: row;
+    align-items: center;
+    height: 36px;
+    gap: 6px;
+    & > div:first-child {
+      display: contents;
+    }
+    & > div:first-child > span:last-child {
+      order: 1;
+    }
+    & > div:nth-child(2) {
+      flex: none;
+      margin: 0;
+      padding: 0;
+      gap: 5px;
+    }
+  }
+  /* The hover card shows the full name. Home Manager substitutes the local
+     environment ID at activation, so other machines keep their icons. */
+  [data-testid="sidebar-row-folder"] > div:nth-child(2),
+  [data-testid="sidebar-row-card"] > div:first-child > div:nth-child(3) {
+    & > span:empty,
+    & > span:first-child > svg + span[dir] {
+      display: none;
+    }
+  }
+  [data-sidebar-row^="__LOCAL_ENVIRONMENT_ID__:"] {
+    &[data-testid="sidebar-row-folder"] > div:nth-child(2),
+    &[data-testid="sidebar-row-card"] > div:first-child > div:nth-child(3) {
+      & > span:first-child:has(> svg + span[dir]) {
+        display: none;
+      }
+    }
+  }
   [data-thread-item]
     > [role="button"]
     > div:first-child:has(> div:nth-child(2) > span[dir]):has(
@@ -161,11 +198,6 @@ body,
       margin: 0 0 0 6px;
       padding: 0;
       gap: 5px;
-    }
-    /* The thread hover card already shows the full environment name. */
-    & > div:nth-child(3) > span:empty,
-    & > div:nth-child(3) > span:first-child > svg + span[dir] {
-      display: none;
     }
   }
 }
