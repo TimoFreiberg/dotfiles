@@ -445,8 +445,21 @@ run_step() {
   fi
 }
 
+resolve_mise_config_src() {
+  local dotfiles_out
+  if dotfiles_out="$(REPO_DIR="$REPO_DIR" nix eval --raw --impure --expr \
+    'let f = builtins.getFlake ("path:" + builtins.getEnv "REPO_DIR"); in if f.inputs ? dotfiles then f.inputs.dotfiles.outPath else ""' 2>/dev/null)" \
+    && [ -n "$dotfiles_out" ] && [ -f "$dotfiles_out/config/mise/config.toml" ]; then
+    printf '%s\n' "$dotfiles_out/config/mise/config.toml"
+    return 0
+  fi
+  printf '%s\n' "$MISE_CONFIG_SRC"
+}
+
 update_mise_lock() {
-  if [ ! -f "$MISE_CONFIG_SRC" ] || ! command -v mise >/dev/null 2>&1; then
+  local mise_config_src
+  mise_config_src="$(resolve_mise_config_src)"
+  if [ ! -f "$mise_config_src" ] || ! command -v mise >/dev/null 2>&1; then
     return 0
   fi
   local platforms stage
@@ -467,7 +480,7 @@ update_mise_lock() {
   stage="$tmp_work/mise-lock-stage"
   rm -rf "$stage"
   mkdir -p "$stage"
-  cp "$MISE_CONFIG_SRC" "$stage/mise.toml"
+  cp "$mise_config_src" "$stage/mise.toml"
   [ -f "$REPO_DIR/mise.lock" ] && cp "$REPO_DIR/mise.lock" "$stage/mise.lock"
   local empty_global="$tmp_work/empty-global.toml"
   : >"$empty_global"
@@ -989,15 +1002,15 @@ fi
 if [ "$MODE" = "fast" ]; then
   echo "=== Fleet Fast-Lane Update ==="
   save_locks
-  fast_releases="$(jq -r 'if .policy.fastLaneReleases == false then "0" else "1" end' "$FLEET_JSON")"
-  if [ "$fast_releases" = "1" ] && [ -f "$REPO_DIR/mise.lock" ]; then
-    run_step "mise lock failed" "$tmp_work/mise-lock.log" \
-      update_mise_lock
-  fi
   read_input_list '(.policy.fastLaneInputs // ["dotfiles"])[]'
   if [ "${#INPUT_LIST[@]}" -gt 0 ]; then
     run_step "nix flake update failed" "$tmp_work/flake-update.log" \
       nix flake update "${INPUT_LIST[@]}" --flake "path:$REPO_DIR"
+  fi
+  fast_releases="$(jq -r 'if .policy.fastLaneReleases == false then "0" else "1" end' "$FLEET_JSON")"
+  if [ "$fast_releases" = "1" ] && [ -f "$REPO_DIR/mise.lock" ]; then
+    run_step "mise lock failed" "$tmp_work/mise-lock.log" \
+      update_mise_lock
   fi
   print_lock_changes
   run_step "$CONTROL_PLANE Home Manager build failed" "$tmp_work/build.log" \
@@ -1016,17 +1029,17 @@ fi
 echo "=== Fleet Update ($MODE) ==="
 save_locks
 
-# 1. Refresh mise lockfile + non-nixpkgs inputs
+# 1. Refresh non-nixpkgs inputs + mise lockfile
 step_log="$tmp_work/step.log"
-if [ -f "$REPO_DIR/mise.lock" ]; then
-  if ! update_mise_lock >"$step_log" 2>&1; then
-    fail_step "mise lock failed" "$step_log"
-  fi
-fi
 read_input_list '(.policy.fullInputs // ["dotfiles", "home-manager"])[]'
 if [ "${#INPUT_LIST[@]}" -gt 0 ]; then
   if ! nix flake update "${INPUT_LIST[@]}" --flake "path:$REPO_DIR" >"$step_log" 2>&1; then
     fail_step "nix flake update failed" "$step_log"
+  fi
+fi
+if [ -f "$REPO_DIR/mise.lock" ]; then
+  if ! update_mise_lock >"$step_log" 2>&1; then
+    fail_step "mise lock failed" "$step_log"
   fi
 fi
 
