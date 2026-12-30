@@ -2,7 +2,7 @@
 let
   cfg = config.dotfiles;
   nvimFiles = [ "init.vim" "plug.vim" "leader.lua" "git.lua" "appearance.vim" "autoload/plug.vim" ];
-  scripts = [ "polytoken-wrap" "wrap-details" "herdr-polytoken" "disk-cleanup" ];
+  scripts = [ "polytoken-wrap" "wrap-details" "herdr-polytoken" "disk-cleanup" "update-t3code-app" ];
 in {
   programs.jujutsu = {
     enable = true;

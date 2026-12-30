@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Download and install the latest macOS arm64 desktop .app from the TimoFreiberg/t3code fork.
+# Usage: update-t3code-app [tag]
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "update-t3code-app is macOS-only." >&2
+  exit 1
+fi
+
+REPO="${T3CODE_FORK_REPO:-TimoFreiberg/t3code}"
+TAG="${1:-}"
+INSTALL_DIR="${T3CODE_APP_INSTALL_DIR:-/Applications}"
+
+if ! command -v gh >/dev/null 2>&1; then
+  echo "gh CLI is required." >&2
+  exit 1
+fi
+
+tmp_dir="$(mktemp -d)"
+mount_dir="$tmp_dir/mount"
+mkdir -p "$mount_dir"
+
+cleanup() {
+  if mount | grep -Fq " on $mount_dir "; then
+    hdiutil detach "$mount_dir" -quiet || hdiutil detach "$mount_dir" -force -quiet || true
+  fi
+  rm -rf "$tmp_dir"
+}
+trap cleanup EXIT
+
+dl_args=(--repo "$REPO" --pattern "*arm64*.dmg" --dir "$tmp_dir")
+if [[ -n "$TAG" ]]; then
+  echo "Downloading T3 Code ($TAG) from $REPO..."
+  gh release download "$TAG" "${dl_args[@]}"
+else
+  echo "Downloading latest T3 Code release from $REPO..."
+  gh release download "${dl_args[@]}"
+fi
+
+dmg_path="$(find "$tmp_dir" -maxdepth 1 -name '*.dmg' | head -n 1)"
+if [[ -z "$dmg_path" ]]; then
+  echo "No arm64 .dmg found in release." >&2
+  exit 1
+fi
+
+echo "Mounting $(basename "$dmg_path")..."
+hdiutil attach "$dmg_path" -nobrowse -readonly -mountpoint "$mount_dir" -quiet
+
+app_src="$(find "$mount_dir" -maxdepth 1 -name 'T3 Code*.app' | head -n 1)"
+if [[ -z "$app_src" ]]; then
+  echo "No T3 Code*.app bundle found inside DMG." >&2
+  exit 1
+fi
+
+app_name="$(basename "$app_src")"
+app_dest="$INSTALL_DIR/$app_name"
+
+echo "Installing $app_name -> $app_dest..."
+rm -rf "$app_dest"
+ditto "$app_src" "$app_dest"
+xattr -dr com.apple.quarantine "$app_dest" 2>/dev/null || true
+
+echo "Installed $app_dest (ad-hoc signed, quarantine cleared)."
+echo "Tip: keep DISABLE_AUTOUPDATER=1 if launching from shell so upstream updates don't overwrite the fork."

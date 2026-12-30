@@ -8,10 +8,10 @@ codex = { version = "latest", minimum_release_age = "0s" }
 jj = { version = "latest", minimum_release_age = "24h" }
 "github:TimoFreiberg/jj-conflict-workspace" = { version = "latest", minimum_release_age = "0s" }
 
-[tools."github:pingdotgg/t3code"]
+[tools."github:TimoFreiberg/t3code"]
 version = "latest"
 bin = "t3"
-minimum_release_age = "24h"
+minimum_release_age = "0s"
 platforms = { macos-arm64 = { asset_pattern = "t3-*-darwin-arm64.tar.gz" }, linux-arm64 = { asset_pattern = "t3-*-linux-arm64.tar.gz" }, linux-x64 = { asset_pattern = "t3-*-linux-x64.tar.gz" } }
 
 [tools."http:polytoken"]
