@@ -48,9 +48,9 @@ fi
 echo "Mounting $(basename "$dmg_path")..."
 hdiutil attach "$dmg_path" -nobrowse -readonly -mountpoint "$mount_dir" -quiet
 
-app_src="$(find "$mount_dir" -maxdepth 1 -name 'T3 Code*.app' | head -n 1)"
+app_src="$(find "$mount_dir" -maxdepth 1 -name '*.app' | head -n 1)"
 if [[ -z "$app_src" ]]; then
-  echo "No T3 Code*.app bundle found inside DMG." >&2
+  echo "No .app bundle found inside DMG." >&2
   exit 1
 fi
 
