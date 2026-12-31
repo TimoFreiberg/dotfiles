@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Download and install the latest macOS arm64 desktop .app from the TimoFreiberg/t3code fork.
+# Download and install the latest macOS arm64 desktop .app from the TimoFreiberg/t0fork fork.
 # Usage: update-t3code-app [tag]
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
@@ -9,7 +9,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
   exit 1
 fi
 
-REPO="${T3CODE_FORK_REPO:-TimoFreiberg/t3code}"
+REPO="${T3CODE_FORK_REPO:-TimoFreiberg/t0fork}"
 TAG="${1:-}"
 INSTALL_DIR="${T3CODE_APP_INSTALL_DIR:-/Applications}"
 
