@@ -168,6 +168,80 @@ in {
       fi
     fi
   '';
+  # T3 atomically rewrites keybindings.json (default backfill) and settings.json
+  # (machine-specific state), so merge only our managed overrides into regular files.
+  home.activation.installT3Config = let
+    keybindings = ../../config/t3/keybindings.json;
+    settings = ../../config/t3/settings.json;
+    mergeScript = pkgs.writeText "merge-t3-config.py" ''
+      import json, os, sys, tempfile
+
+      def atomic_write(path, data):
+          rendered = json.dumps(data, indent=2) + "\n"
+          if os.path.exists(path):
+              with open(path, "r", encoding="utf-8") as f:
+                  if f.read() == rendered:
+                      return
+          os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+          fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tmp-")
+          try:
+              with os.fdopen(fd, "w", encoding="utf-8") as f:
+                  f.write(rendered)
+              os.chmod(tmp, 0o600)
+              os.replace(tmp, path)
+          except Exception:
+              if os.path.exists(tmp):
+                  os.unlink(tmp)
+              raise
+
+      data_dir, kb_src, settings_src = sys.argv[1:4]
+
+      with open(kb_src, "r", encoding="utf-8") as f:
+          desired_kb = json.load(f)
+      kb_path = os.path.join(data_dir, "keybindings.json")
+      existing_kb = []
+      skip_kb = False
+      if os.path.exists(kb_path):
+          try:
+              with open(kb_path, "r", encoding="utf-8") as f:
+                  loaded = json.load(f)
+                  if isinstance(loaded, list):
+                      existing_kb = loaded
+          except json.JSONDecodeError as err:
+              print(f"warning: skipping {kb_path} (invalid JSON: {err})", file=sys.stderr)
+              skip_kb = True
+      if not skip_kb:
+          managed_keys = {(r.get("command"), r.get("when")) for r in desired_kb}
+          merged_kb = [
+              r for r in existing_kb
+              if not (isinstance(r, dict) and (r.get("command"), r.get("when")) in managed_keys)
+          ] + desired_kb
+          atomic_write(kb_path, merged_kb)
+
+      with open(settings_src, "r", encoding="utf-8") as f:
+          desired_settings = json.load(f)
+      settings_path = os.path.join(data_dir, "settings.json")
+      existing_settings = {}
+      skip_settings = False
+      if os.path.exists(settings_path):
+          try:
+              with open(settings_path, "r", encoding="utf-8") as f:
+                  loaded = json.load(f)
+                  if isinstance(loaded, dict):
+                      existing_settings = loaded
+          except json.JSONDecodeError as err:
+              print(f"warning: skipping {settings_path} (invalid JSON: {err})", file=sys.stderr)
+              skip_settings = True
+      if not skip_settings:
+          merged_settings = {**existing_settings, **desired_settings}
+          atomic_write(settings_path, merged_settings)
+    '';
+  in lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    run ${pkgs.python3}/bin/python3 ${mergeScript} \
+      "${config.home.homeDirectory}/.t3/userdata" \
+      ${keybindings} \
+      ${settings}
+  '';
   launchd.agents.t3code = lib.mkIf (cfg.t3Server.enable && pkgs.stdenv.hostPlatform.isDarwin) {
     enable = true;
     config = {

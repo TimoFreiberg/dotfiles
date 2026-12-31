@@ -1,0 +1,9 @@
+{
+  "agentFeedback": {
+    "mode": "off"
+  },
+  "projectSettingsFolded": true,
+  "githubStarPromptDismissed": true,
+  "idleCompaction": "onReturn",
+  "autoResumeLimitedThreads": true
+}
