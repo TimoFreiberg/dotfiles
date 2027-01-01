@@ -18,15 +18,20 @@ if ! command -v gh >/dev/null 2>&1; then
   exit 1
 fi
 
-tmp_dir="$(mktemp -d)"
+tmp_dir="$(cd "$(mktemp -d)" && pwd -P)"
 mount_dir="$tmp_dir/mount"
 mkdir -p "$mount_dir"
+mounted=0
 
 cleanup() {
-  if mount | grep -Fq " on $mount_dir "; then
+  if [[ "$mounted" -eq 1 ]] || mount | grep -Fq " on $mount_dir "; then
     hdiutil detach "$mount_dir" -quiet || hdiutil detach "$mount_dir" -force -quiet || true
   fi
-  rm -rf "$tmp_dir"
+  if mount | grep -Fq " on $mount_dir "; then
+    echo "Warning: failed to detach $mount_dir; leaving $tmp_dir intact." >&2
+  else
+    rm -rf "$tmp_dir"
+  fi
 }
 trap cleanup EXIT
 
@@ -47,6 +52,7 @@ fi
 
 echo "Mounting $(basename "$dmg_path")..."
 hdiutil attach "$dmg_path" -nobrowse -readonly -mountpoint "$mount_dir" -quiet
+mounted=1
 
 app_src="$(find "$mount_dir" -maxdepth 1 -name '*.app' | head -n 1)"
 if [[ -z "$app_src" ]]; then
