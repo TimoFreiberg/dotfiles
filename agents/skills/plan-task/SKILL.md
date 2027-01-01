@@ -43,8 +43,8 @@ plan contains:
   operator explicitly made or confirmed, distinct from open review items, so
   downstream passes know what carries operator authority. Actively help the
   operator capture one line per choice naming the rejected alternative(s) and
-  why, so PR drafts and human reviewers see the tradeoff without
-  reverse-engineering it.
+  why, so downstream reviewers and any PR tradeoffs the operator chooses to
+  highlight have the context without reverse-engineering it.
 - Non-obvious integration constraints and hazards found while exploring the
   codebase.
 
@@ -103,13 +103,15 @@ later rounds only the plan diff, earlier findings, and rebuttals. At the
 level's round cap, or when findings go in circles, ask the operator. A fix that
 changes a consequential decision goes back to the operator too.
 
-In Antigravity, for every non-trivial plan, after the Markdown plan review
-converges, read [references/antigravity-html.md](references/antigravity-html.md)
-and produce a standalone HTML review artifact derived from the canonical
-Markdown plan, then verify it with one fast pass using
-[references/html-reviewer.md](references/html-reviewer.md). When the operator
-comments on the HTML, update the canonical Markdown plan first, then regenerate
-the HTML to match.
+In Antigravity Desktop or T3 Code, for every non-trivial plan, after the
+Markdown plan review converges, read
+[references/antigravity-html.md](references/antigravity-html.md) and produce a
+standalone HTML review artifact derived from the canonical Markdown plan, then
+verify it with one fast pass using
+[references/html-reviewer.md](references/html-reviewer.md). In T3 Code, use
+standalone CSS (no `generative_ui` theme vars) and present it inline via
+`html_preview` + `html_render`. When the operator comments on the HTML, update
+the canonical Markdown plan first, then regenerate the HTML to match.
 
 In Polytome, for non-trivial plans (especially changes with ~5+ concepts or
 interacting decisions), read

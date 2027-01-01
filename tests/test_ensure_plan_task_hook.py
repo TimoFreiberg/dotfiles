@@ -32,7 +32,7 @@ class EnsurePlanTaskHookTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         return json.loads(output.getvalue())
 
-    def test_antigravity_pre_invocation_injects_plan_task_once(self) -> None:
+    def test_antigravity_pre_invocation_injects_plan_brief_by_default_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             artifact_dir = Path(tmp) / "artifacts"
             payload = {
@@ -46,7 +46,7 @@ class EnsurePlanTaskHookTests(unittest.TestCase):
             steps = first["injectSteps"]
             self.assertEqual(len(steps), 1)
             msg = steps[0]["systemMessage"]["systemMessage"]
-            self.assertIn("Loaded `plan-task` skill from `", msg)
+            self.assertIn("Loaded `plan-brief` skill from `", msg)
             self.assertIn("SKILL.md`", msg)
             self.assertIn("grill-me", msg)
 
@@ -87,24 +87,24 @@ class EnsurePlanTaskHookTests(unittest.TestCase):
                     }
                     self.assertEqual(self.run_hook(payload), {})
 
-    def test_antigravity_t3_plan_header_and_plain_text_plan_brief(self) -> None:
+    def test_antigravity_t3_plan_header_and_plain_text_plan_task(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            # Plain-text mention of plan-brief in T3 Plan mode injects plan-brief (not plan-task).
+            # Plain-text mention of plan-task in T3 Plan mode injects plan-task (not default plan-brief).
             payload = {
                 "hookEventName": "PreInvocation",
                 "invocationNum": 0,
-                "conversationId": "conv-t3-brief",
+                "conversationId": "conv-t3-task",
                 "artifactDirectoryPath": tmp,
-                "lastUserInput": "<t3_code_instructions>\n## T3 Code interaction mode: Plan\n</t3_code_instructions>\n\nUse plan-brief to scope this",
+                "lastUserInput": "<t3_code_instructions>\n## T3 Code interaction mode: Plan\n</t3_code_instructions>\n\nUse plan-task to scope this",
             }
             first = self.run_hook(payload)
             msg = first["injectSteps"][0]["systemMessage"]["systemMessage"]
-            self.assertIn("Loaded `plan-brief` skill from `", msg)
+            self.assertIn("Loaded `plan-task` skill from `", msg)
             # Follow-up turn in the same conversation does not re-inject.
             self.assertEqual(self.run_hook(payload), {})
 
         with tempfile.TemporaryDirectory() as tmp:
-            # Filename containing 'plan-task' does not suppress default plan-task injection.
+            # Filename containing 'plan-task' does not override default plan-brief injection.
             payload = {
                 "hookEventName": "PreInvocation",
                 "invocationNum": 0,
@@ -114,7 +114,7 @@ class EnsurePlanTaskHookTests(unittest.TestCase):
             }
             first = self.run_hook(payload)
             msg = first["injectSteps"][0]["systemMessage"]["systemMessage"]
-            self.assertIn("Loaded `plan-task` skill from `", msg)
+            self.assertIn("Loaded `plan-brief` skill from `", msg)
 
     def test_claude_codex_user_prompt_submit_and_session_reset(self) -> None:
         sid = "test-cc-session-1"
@@ -131,18 +131,18 @@ class EnsurePlanTaskHookTests(unittest.TestCase):
                 ),
                 {},
             )
-            # Plan mode with plain-text plan-brief -> injects plan-brief
+            # Plan mode with plain-text plan-task -> injects plan-task
             res = self.run_hook(
                 {
                     "hook_event_name": "UserPromptSubmit",
                     "session_id": sid,
                     "permission_mode": "plan",
-                    "prompt": "use plan-brief for auth refactor",
+                    "prompt": "use plan-task for auth refactor",
                 }
             )
             out = res["hookSpecificOutput"]
             self.assertEqual(out["hookEventName"], "UserPromptSubmit")
-            self.assertIn("Loaded `plan-brief` skill from `", out["additionalContext"])
+            self.assertIn("Loaded `plan-task` skill from `", out["additionalContext"])
             # Debounced on next turn
             self.assertEqual(
                 self.run_hook(
@@ -155,7 +155,7 @@ class EnsurePlanTaskHookTests(unittest.TestCase):
                 ),
                 {},
             )
-            # SessionStart compact clears marker -> next plan turn injects plan-task
+            # SessionStart compact clears marker -> next plan turn injects default plan-brief
             self.assertEqual(
                 self.run_hook(
                     {
@@ -174,7 +174,7 @@ class EnsurePlanTaskHookTests(unittest.TestCase):
                     "prompt": "continue after compact",
                 }
             )
-            self.assertIn("Loaded `plan-task` skill from `", res2["hookSpecificOutput"]["additionalContext"])
+            self.assertIn("Loaded `plan-brief` skill from `", res2["hookSpecificOutput"]["additionalContext"])
         finally:
             self.run_hook({"hook_event_name": "SessionStart", "session_id": sid, "source": "clear"})
 

@@ -81,11 +81,12 @@ Always present the final report in your final message (keeping **Worth
 second-guessing** first under `Things to know`), appending a brief note of what
 was parked (if anything). If the host workflow or plan requires an end-of-run
 summary, walkthrough artifact, or PR description draft, write it with the
-`prose` skill using the final report (including `Worth second-guessing`,
-rejected-alternative context from `Human decisions`, reader questions, and
-unresolved findings) and, when commits were produced, `jj -R <workspace> diff
---stat --from <base> --to <final commit ID from the report>` as source
-material. When commits were produced and the `jj-diff_viewer` MCP tool
+`prose` skill using the final report (including `Worth second-guessing`, reader
+questions, unresolved findings, and—for PR descriptions—only those `Human
+decisions` the operator chooses to highlight; briefly ask which, if any, to
+contrast against their rejected alternatives when noteworthy tradeoffs exist)
+and, when commits were produced, `jj -R <workspace> diff --stat --from <base>
+--to <final commit ID from the report>` as source material. When commits were produced and the `jj-diff_viewer` MCP tool
 (`show_jj_diff`) is available, call it with `repo` (the main checkout),
 `range: "<base>..<final>"`, and `workspace` so the operator gets an interactive
 diff in the side pane. If the run ends with a single obvious fresh-session next

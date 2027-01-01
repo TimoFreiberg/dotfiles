@@ -79,4 +79,4 @@ Return this 3-section report (omit `Things to know` or `Unresolved findings` onl
    - **Second-look / follow-ups:** Maintainer `Where next`, unapplied improvements, and incidental out-of-scope observations (`file:line` and evidence, TODO-ready; do not search for or fix them).
 3. **Unresolved findings:** a single fenced, pasteable handoff block containing plan path (if any), `<base>` and `<final>` commit IDs, review level, any blocked decision/remaining scope, and per finding: ID, severity, `file:line`, why unresolved, what to do, and evidence.
 
-When drafting a PR description from this report, carry forward the rejected-alternative context from `Human decisions`.
+When drafting a PR description from this report, omit settled `Human decisions` by default; if noteworthy tradeoffs exist in `Human decisions`, briefly ask the operator which (if any) to highlight and contrast against their rejected alternatives in the PR body.

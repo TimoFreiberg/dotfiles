@@ -1,30 +1,31 @@
 #!/usr/bin/env python3
-"""Ensure a planning skill (plan-task or plan-brief) is loaded when planning.
+"""Ensure a planning skill (plan-brief or plan-task) is loaded when planning.
 
 Polytoken uses a lightweight per-session marker file in the system temp
 directory instead of parsing session logs:
-- pre_model_turn: in `plan` facet, reminds the model to load `plan-task` (or
-  `plan-brief`) until marked.
-- pre_tool_use (skill): synchronously marks loaded when `plan-task` or
-  `plan-brief` is invoked.
+- pre_model_turn: in `plan` facet, reminds the model to load `plan-brief` (or
+  `plan-task`) until marked.
+- pre_tool_use (skill): synchronously marks loaded when `plan-brief` or
+  `plan-task` is invoked.
 - pre_tool_use (write_plan): blocks `write_plan` in `plan` facet if neither
   skill is loaded yet.
-- pre_user_prompt: marks loaded if the user explicitly referenced `plan-task`
-  or `plan-brief`.
+- pre_user_prompt: marks loaded if the user explicitly attached `plan-brief`
+  or `plan-task`.
 - post_clear / post_compaction: clears the marker so the skill is reloaded.
 
 Antigravity uses a `PreInvocation` hook:
 - On `invocationNum == 0`, when `lastUserInput` invokes `/plan` or carries
   T3 Code's `## T3 Code interaction mode: Plan` header (and does not already
-  reference `plan-task` or `plan-brief`), injects `plan-task/SKILL.md` once
-  per conversation via `injectSteps`.
+  attach `plan-brief` or `plan-task`), injects `plan-brief/SKILL.md` (or
+  `plan-task/SKILL.md` if explicitly named in plain text) once per
+  conversation via `injectSteps`.
 
 Claude Code and Codex use `UserPromptSubmit` + `SessionStart` hooks:
 - `UserPromptSubmit`: when `permission_mode`/`collaboration_mode` is `plan` or
   the prompt invokes `/plan` or carries T3 Code's Plan mode header (and does
-  not already reference `plan-task` or `plan-brief`), injects
-  `plan-task/SKILL.md` once per `session_id` via
-  `hookSpecificOutput.additionalContext`.
+  not already attach `plan-brief` or `plan-task`), injects
+  `plan-brief/SKILL.md` (or `plan-task/SKILL.md` if explicitly named in plain
+  text) once per `session_id` via `hookSpecificOutput.additionalContext`.
 - `SessionStart`: clears the per-session marker on `compact` or `clear` so the
   skill is re-injected if planning continues afterward.
 """
@@ -38,13 +39,13 @@ import re
 import sys
 import tempfile
 
-SKILL_NAME = "plan-task"
-ALT_SKILL_NAME = "plan-brief"
+SKILL_NAME = "plan-brief"
+ALT_SKILL_NAME = "plan-task"
 PLAN_SKILLS = (SKILL_NAME, ALT_SKILL_NAME)
 REMINDER = (
     f"You are in the `plan` facet and have not loaded `{SKILL_NAME}` or `{ALT_SKILL_NAME}` yet. "
-    f"Call `skill(name=\"{SKILL_NAME}\")` (or `skill(name=\"{ALT_SKILL_NAME}\")` for a lean "
-    "decision brief) immediately before exploring, brainstorming, answering, or calling any other tool."
+    f"Call `skill(name=\"{SKILL_NAME}\")` (or `skill(name=\"{ALT_SKILL_NAME}\")` for a full "
+    "reviewed plan) immediately before exploring, brainstorming, answering, or calling any other tool."
 )
 DENY_REASON = (
     f"Load `{SKILL_NAME}` (`skill(name=\"{SKILL_NAME}\")`) or `{ALT_SKILL_NAME}` "

@@ -71,7 +71,9 @@ template sections that don't apply.
   each fact once.
 - **Questions, not defenses:** ask a direct question inline only when a choice
   is genuinely open to feedback ("I went with X instead of Y, lmk if you'd
-  prefer Y"). Omit settled design choices; don't defend them in the PR body.
+  prefer Y"). Omit settled design choices; don't defend them in the PR body
+  unless the operator explicitly selected a decision to highlight and contrast
+  against its rejected alternative.
 
 > Load the widget index once at startup instead of on every request. This cut
 > startup time by about 15% in my test (probably less with a small store).

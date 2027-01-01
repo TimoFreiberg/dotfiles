@@ -75,10 +75,15 @@ Resolve `scripts/render_brief.py` relative to this skill's directory (run
 Save the `.json` spec alongside the generated `.html` outside the checkout so
 follow-up edits can re-render cleanly.
 
-- In Antigravity (`generative_ui`): render with default flags (pure semantic
-  theme vars, no `:root` overrides) and write the rendered `.html` using the
-  native file-creation tool with `UserFacing: true` (do not write directly
-  into the artifact directory via `-o`, which skips artifact metadata).
+- In T3 Code (`html_preview` / `html_render`): render with `--lavish`
+  (standalone dark-mode theme vars, zero CDN dependency), save the `.html`
+  outside the checkout, and present it inline via `html_preview` +
+  `html_render`.
+- In Antigravity Desktop (`generative_ui`, outside T3 Code): render with
+  default flags (pure semantic theme vars, no `:root` overrides) and write the
+  rendered `.html` using the native file-creation tool with `UserFacing: true`
+  (do not write directly into the artifact directory via `-o`, which skips
+  artifact metadata).
 - In CLI / Polytoken (`lavish`): pass `--lavish` (standalone dark-mode theme
   vars, zero CDN dependency) and follow the `lavish` skill (`--no-open`,
   isolated scratch dir, `lavish-axi poll` loop) when installed, or print the
