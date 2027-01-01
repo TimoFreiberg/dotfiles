@@ -7,7 +7,7 @@ Rewrite commit history **in-place** on `<base>` so the deliverable has a clean, 
 2. Squash repair and cleanup commits into their owning commits, or split/reorganize into an atomic, independently reviewable commit sequence (preserving any plan-defined sequence). Write clear working commit messages per `AGENTS.md` (Prose will polish final wording in the next step).
 3. Ensure `@` is empty on top of your new tip `<new_tip>`, and **abandon any dangling pre-reorg side-stack**:
    ```sh
-   jj abandon '<base>..<pre_finalize> ~ ::<new_tip>'
+   jj -R <workspace> abandon '<base>..<pre_finalize> ~ ::<new_tip>'
    ```
 4. Run the verification helper targeting `<workspace>` (passing `--cmd` with the build/test check command when one exists):
    ```sh

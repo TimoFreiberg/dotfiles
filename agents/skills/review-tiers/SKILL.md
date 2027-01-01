@@ -1,17 +1,16 @@
 ---
 name: review-tiers
-description: "Review level rubric (routine, thorough, critical) shared by planning and orchestration."
+description: "Review level rubric (standard, critical) shared by planning and orchestration."
 ---
 
 Judge risk, not size. Use the `delegate` skill to resolve the entire
-Correctness batch once. Launch its reviewers in parallel. Other roles get
+Correctness batch once and launch its reviewers in parallel; other roles get
 one worker each.
 
-- **Routine** covers local changes whose correctness is easy to see, such as
-  docs, config or a contained fix with a direct test. Use `review_routine`
-  with `--count 1` for one combined reviewer. Cap at 2 rounds.
-- **Thorough** is the default for everything else, including public interfaces,
-  persisted formats, concurrency and error handling. Use `review_thorough`
-  with `--count 2` for the first two distinct families. Cap at 4 rounds.
-- **Critical** requires an explicit request. Use `review_critical` with
-  `--all` for every configured family. Cap at 4 rounds.
+- **Standard** is the default for normal feature, bugfix, and refactor work.
+  Use `review_standard` with `--count 2` for the first two distinct families at
+  `medium` reviewer effort. Cap at 4 rounds.
+- **Critical** is for high-blast-radius infrastructure, security, data-loss, or
+  rollout-sensitive changes (or on explicit request). Use `review_critical`
+  with `--all` for every configured family, plus a Production-Readiness
+  reviewer, all at `high` reviewer effort. Cap at 4 rounds.

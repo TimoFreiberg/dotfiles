@@ -48,6 +48,8 @@ if data == "broken":
 if data == "again":
     assert "original" in args
     assert ("resume" if cli == "codex" else "--resume") in args
+if data == "effort_high":
+    assert "--effort" in args and args[args.index("--effort") + 1] == "high"
 if cli == "codex":
     emit(type="thread.started", thread_id="original")
     if data == "progress":
@@ -106,7 +108,7 @@ class DelegateTest(unittest.TestCase):
         return json.loads(p.stdout)
 
     def routes(self, host, *opts):
-        return self.cli("resolve", "review_thorough", "--host", host, *opts)["routes"]
+        return self.cli("resolve", "review_standard", "--host", host, *opts)["routes"]
 
     def test_native_selection_does_not_change_models(self):
         for host in ("claude", "agy", "codex"):
@@ -154,6 +156,33 @@ class DelegateTest(unittest.TestCase):
         self.assertEqual(council["group"], "council")
         self.assertEqual([r["alias"] for r in council["routes"]], ["astra", "opus", "neon"])
         self.assertEqual([r["action"] for r in council["routes"]], ["run", "run", "native"])
+
+    def test_roster_only_and_effort_and_workflow_groups(self):
+        required = ("docs", "prose_editor", "implementer", "review_standard",
+                    "review_maintainer", "review_critical", "council")
+        for group in required:
+            res = self.cli("resolve", group, "--roster-only")
+            self.assertEqual(res["group"], group)
+            self.assertTrue(res["routes"])
+            for r in res["routes"]:
+                self.assertNotIn("run_id", r)
+                self.assertNotIn("action", r)
+        self.assertFalse((self.root/"state").exists())
+
+        self.cli("resolve", "review_standard", rc=2)
+
+        med = self.cli("resolve", "review_standard", "--roster-only", "--all", "--effort", "medium")
+        by_alias = {r["alias"]: r for r in med["routes"]}
+        self.assertEqual(by_alias["astra"]["effort"], "medium")
+        self.assertEqual(by_alias["neon"]["model"], "gemini-4-neon-medium")
+        self.assertEqual(by_alias["neon"]["effort"], "medium")
+
+        run_route, = self.cli("resolve", "astra", "--host", "agy", "--effort", "high")["routes"]
+        self.assertEqual(run_route["effort"], "high")
+        out = self.cli("run", run_route["run_id"], "--cwd", str(self.root), prompt="effort_high")
+        self.assertEqual(out["status"], "completed")
+        resumed = self.cli("resume", run_route["run_id"], prompt="effort_high")
+        self.assertEqual(resumed["status"], "completed")
 
     def test_reject_group_target_name_collision(self):
         cfg = json.loads(self.cfg.read_text())

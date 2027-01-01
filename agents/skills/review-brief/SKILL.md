@@ -24,7 +24,7 @@ to check rather than facts. Separate what code and tests establish from what
 is assumed or unverified; never imply that passing tests or reading the diff
 proves safety.
 
-- **Findings:** use the `delegate` skill with `review_thorough`, count 2, one
+- **Findings:** use the `delegate` skill with `review_standard`, count 2, `medium` effort, one
   per role. Correctness: does it do what it claims, is it wired up and
   reachable, would the tests fail if the behavior broke? Leanness: are we
   going galaxy-brained? Flag machinery, config, defensive code, and tests the

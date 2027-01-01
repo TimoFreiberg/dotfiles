@@ -44,14 +44,14 @@ machine. Use `--portable` for CLI modes without native subagent tools.
 ## Example from Claude Code
 
 ```sh
-delegate resolve review_thorough --host claude --count 2
+delegate resolve review_standard --host claude --count 2
 ```
 
 With the example configuration, this returns a roster like
 
 ```json
 {
-  "group": "review_thorough",
+  "group": "review_standard",
   "routes": [
     {"alias":"astra","cli":"codex","model":"gpt-6.3-astra","action":"run","run_id":"<id>"},
     {"alias":"opus","cli":"claude","model":"opus","action":"native"}

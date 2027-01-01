@@ -13,7 +13,8 @@ without this transcript.
 ## Inputs
 
 Read the approved plan once and extract the review level (from its
-"Execute with …" directive). Also extract the acceptance criteria, stated
+"Execute with …" directive; map legacy `routine`/`thorough` levels to
+`standard`). Also extract the acceptance criteria, stated
 priorities, non-goals, approved deferrals, and `Human decisions`, and pass
 them into relevant implementer and quality-gate handoffs. If no level is recorded, choose one per `review-tiers` and state
 it with a one-line reason in your first message.

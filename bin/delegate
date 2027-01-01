@@ -15,6 +15,8 @@ import uuid
 CONFIG = Path(os.getenv("XDG_CONFIG_HOME") or Path.home()/".config")/"delegate/config.json"
 ROOT = Path(os.getenv("XDG_STATE_HOME") or Path.home()/".local/state")/"delegate"
 CLIS = ("agy", "claude", "codex")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+_AGY_EFFORT_RE = re.compile(r"-(?:low|medium|high|xhigh|max)$")
 LOGIN = {"agy": "agy login", "claude": "claude auth login", "codex": "codex login"}
 DEFAULT_HEARTBEAT = 30.0
 BRIEF_KEYS = ("command", "CommandLine", "cmd", "file_path", "path", "Path",
@@ -55,6 +57,8 @@ def load_config():
 
 
 def resolve(a):
+    if not a.roster_only and not a.host:
+        raise ValueError("--host is required unless --roster-only is set")
     config = load_config()
     groups, targets = config["groups"], config["targets"]
     if a.name in groups:
@@ -81,33 +85,42 @@ def resolve(a):
                 raise ValueError(f"duplicate family in {a.name}: {cli}")
             continue
         seen.add(cli)
-        native = cli == a.host and not a.portable
-        routes.append(dict(alias=alias, cli=cli, model=model,
-                           action="native" if native else "run"))
+        if a.effort and cli == "agy" and _AGY_EFFORT_RE.search(model):
+            model = _AGY_EFFORT_RE.sub(f"-{a.effort}", model)
+        route = dict(alias=alias, cli=cli, model=model)
+        if a.effort:
+            route["effort"] = a.effort
+        if not a.roster_only:
+            native = cli == a.host and not a.portable
+            route["action"] = "native" if native else "run"
+        routes.append(route)
         if not a.all and len(routes) == a.count:
             break
     if not a.all and len(routes) != a.count:
         raise ValueError(f"{a.name} has only {len(routes)} distinct families")
-    for route in routes:
-        if route["action"] == "run":
-            route["run_id"] = uuid.uuid4().hex
-            folder = ROOT/route["run_id"]
-            folder.mkdir(parents=True)
-            save(folder, dict(route, status="ready", turn=0))
+    if not a.roster_only:
+        for route in routes:
+            if route["action"] == "run":
+                route["run_id"] = uuid.uuid4().hex
+                folder = ROOT/route["run_id"]
+                folder.mkdir(parents=True)
+                save(folder, dict(route, status="ready", turn=0))
     return {kind: a.name, "routes": routes}
 
 
 def command(s):
     cli, model = s["cli"], s["model"]
+    effort = s.get("effort")
     session = s.get("session_id")
+    effort_args = ["--effort", effort] if effort else []
     if cli == "codex":
         return [cli, "exec"] + (["resume"] if session else []) + [
             "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check",
-            "--model", model] + ([session] if session else []) + ["-"]
+            "--model", model, *effort_args] + ([session] if session else []) + ["-"]
     mode = ["-p", "--verbose"] if cli == "claude" else [
         "--input-format", "stream-json", "--disable-slash-commands"]
     return [cli, *mode, "--dangerously-skip-permissions", "--model", model,
-            "--output-format", "stream-json"] + (
+            *effort_args, "--output-format", "stream-json"] + (
             ["--resume", session] if session else [])
 
 
@@ -729,8 +742,12 @@ def main():
     subs = parser.add_subparsers(dest="op", required=True)
     p = subs.add_parser("resolve", help="plan a batch without launching agents")
     p.add_argument("name", help="group name or target alias")
-    p.add_argument("--host", choices=CLIS, required=True)
+    p.add_argument("--host", choices=CLIS)
     p.add_argument("--portable", action="store_true")
+    p.add_argument("--roster-only", action="store_true",
+                   help="return resolved models without creating run state")
+    p.add_argument("--effort", choices=EFFORTS,
+                   help="reasoning effort level to persist on resolved routes")
     size = p.add_mutually_exclusive_group()
     size.add_argument("--count", type=int, default=1)
     size.add_argument("--all", action="store_true")

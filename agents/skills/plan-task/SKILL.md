@@ -76,7 +76,8 @@ review, then verify the final deliverable with the retained checks.
 If the host provides a built-in plan reviewer that accepts extra instructions
 and can read [references/reviewer.md](references/reviewer.md), pass it the
 absolute path to that file instead of running a second reviewer. Otherwise, use
-the `delegate` skill to launch a plan reviewer from `review_thorough` with the
+the `delegate` skill to launch a plan reviewer from `review_standard` (at
+`medium` effort, or `high` when the plan's review level is `critical`) with the
 absolute path to [references/reviewer.md](references/reviewer.md), the plan,
 the user's request, and key files inspected.
 

@@ -9,8 +9,7 @@
     "docs": ["neon"],
     "prose_editor": ["astra"],
     "implementer": ["neon"],
-    "review_routine": ["astra"],
-    "review_thorough": ["astra", "opus", "neon"],
+    "review_standard": ["astra", "opus", "neon"],
     "review_maintainer": ["opus"],
     "review_critical": ["astra", "opus", "neon"],
     "council": ["astra", "opus", "neon"]
