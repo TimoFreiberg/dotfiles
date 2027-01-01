@@ -53,11 +53,13 @@ DENY_REASON = (
 )
 USER_REF_RE = re.compile(
     r"(?:@s(?:kill)?:plan-(?:task|brief)\b"
-    r"|<polytoken-ref\b[^>]*\btype=[\"']skill[\"'][^>]*\bname=[\"']plan-(?:task|brief)[\"']"
-    r"|\bplan-(?:task|brief)\b)"
+    r"|<polytoken-ref\b[^>]*\btype=[\"']skill[\"'][^>]*\bname=[\"']plan-(?:task|brief)[\"'])"
 )
 PLAN_CMD_RE = re.compile(r"(?:^|\s)/plan(?=\s|$|[.,!?:;])")
-PLAN_SKILL_REF_RE = re.compile(r"(?:(?:^|\s)[/$@]|(?:\b))plan-(?:task|brief)\b")
+EXPLICIT_PLAN_SKILL_CMD_RE = re.compile(
+    r"(?:^|\s)(?:[/$]|@s(?:kill)?:)plan-(?:task|brief)(?=\s|$|[.,!?:;])"
+)
+PLAIN_PLAN_SKILL_RE = re.compile(r"(?<![\w.-])(plan-(?:task|brief))(?![\w.-])")
 T3_PLAN_MODE_RE = re.compile(r"(?:^|\n)## T3 Code interaction mode: Plan\b")
 T3_INSTRUCTIONS_BLOCK_RE = re.compile(
     r"<t3_code_instructions>.*?</t3_code_instructions>", re.DOTALL
@@ -136,10 +138,10 @@ def agy_marker_path(payload: dict[str, object]) -> Path | None:
     return None
 
 
-def plan_task_skill_path() -> Path | None:
+def skill_path_for(skill_name: str) -> Path | None:
     candidates = (
-        Path.home() / ".agents" / "skills" / SKILL_NAME / "SKILL.md",
-        Path(__file__).resolve().parents[1] / "skills" / SKILL_NAME / "SKILL.md",
+        Path.home() / ".agents" / "skills" / skill_name / "SKILL.md",
+        Path(__file__).resolve().parents[1] / "skills" / skill_name / "SKILL.md",
     )
     for path in candidates:
         if path.is_file():
@@ -154,8 +156,8 @@ def session_marker_path(prefix: str, session_id: object) -> Path | None:
     return Path(tempfile.gettempdir()) / f"{prefix}-{safe_id}"
 
 
-def load_plan_task_skill() -> tuple[Path, str] | None:
-    skill_path = plan_task_skill_path()
+def load_skill(skill_name: str) -> tuple[Path, str] | None:
+    skill_path = skill_path_for(skill_name)
     if skill_path is None:
         return None
     try:
@@ -167,6 +169,19 @@ def load_plan_task_skill() -> tuple[Path, str] | None:
     return skill_path, content
 
 
+def strip_t3_instructions(text: str) -> str:
+    return T3_INSTRUCTIONS_BLOCK_RE.sub("", text)
+
+
+def has_explicit_plan_skill_cmd(text: str) -> bool:
+    return bool(EXPLICIT_PLAN_SKILL_CMD_RE.search(strip_t3_instructions(text)))
+
+
+def requested_plain_plan_skill(text: str) -> str | None:
+    match = PLAIN_PLAN_SKILL_RE.search(strip_t3_instructions(text))
+    return match.group(1) if match else None
+
+
 def is_claude_codex_plan_mode(payload: dict[str, object], prompt: str) -> bool:
     if payload.get("permission_mode") == "plan":
         return True
@@ -174,11 +189,6 @@ def is_claude_codex_plan_mode(payload: dict[str, object], prompt: str) -> bool:
     if collab == "plan" or (isinstance(collab, dict) and collab.get("mode") == "plan"):
         return True
     return bool(PLAN_CMD_RE.search(prompt) or T3_PLAN_MODE_RE.search(prompt))
-
-
-def references_plan_skill(text: str) -> bool:
-    stripped = T3_INSTRUCTIONS_BLOCK_RE.sub("", text)
-    return bool(PLAN_SKILL_REF_RE.search(stripped))
 
 
 def handle_antigravity(payload: dict[str, object]) -> int:
@@ -191,7 +201,7 @@ def handle_antigravity(payload: dict[str, object]) -> int:
     if not isinstance(last_input, str):
         return emit({})
     marker = agy_marker_path(payload)
-    if references_plan_skill(last_input):
+    if has_explicit_plan_skill_cmd(last_input):
         if marker is not None:
             try:
                 marker.parent.mkdir(parents=True, exist_ok=True)
@@ -207,7 +217,8 @@ def handle_antigravity(payload: dict[str, object]) -> int:
     if is_loaded(marker):
         return emit({})
 
-    loaded = load_plan_task_skill()
+    target_skill = requested_plain_plan_skill(last_input) or SKILL_NAME
+    loaded = load_skill(target_skill)
     if loaded is None:
         return emit({})
     skill_path, content = loaded
@@ -225,7 +236,7 @@ def handle_antigravity(payload: dict[str, object]) -> int:
         else "auto-loaded because T3 Code Plan mode is active"
     )
     message = (
-        f"Loaded `{SKILL_NAME}` skill from `{skill_path}` ({reason}). "
+        f"Loaded `{target_skill}` skill from `{skill_path}` ({reason}). "
         "Follow it alongside Plan mode.\n\n"
         f"{content}"
     )
@@ -255,7 +266,7 @@ def handle_claude_or_codex(payload: dict[str, object]) -> int:
         return emit({})
 
     prompt = prompt_text_from_payload(payload)
-    if references_plan_skill(prompt):
+    if has_explicit_plan_skill_cmd(prompt):
         mark_loaded(marker)
         return emit({})
 
@@ -265,14 +276,15 @@ def handle_claude_or_codex(payload: dict[str, object]) -> int:
     if is_loaded(marker):
         return emit({})
 
-    loaded = load_plan_task_skill()
+    target_skill = requested_plain_plan_skill(prompt) or SKILL_NAME
+    loaded = load_skill(target_skill)
     if loaded is None:
         return emit({})
     skill_path, content = loaded
 
     mark_loaded(marker)
     message = (
-        f"Loaded `{SKILL_NAME}` skill from `{skill_path}` "
+        f"Loaded `{target_skill}` skill from `{skill_path}` "
         "(auto-loaded because Plan mode is active). Follow it.\n\n"
         f"{content}"
     )
