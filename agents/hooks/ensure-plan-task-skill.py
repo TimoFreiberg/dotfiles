@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ensure the plan-task skill is loaded when planning in Polytoken or Antigravity.
+"""Ensure the plan-task skill is loaded when planning across agent harnesses.
 
 Polytoken uses a lightweight per-session marker file in the system temp
 directory instead of parsing session logs:
@@ -10,9 +10,17 @@ directory instead of parsing session logs:
 - post_clear / post_compaction: clears the marker so the skill is reloaded.
 
 Antigravity uses a `PreInvocation` hook:
-- On `invocationNum == 0`, when `lastUserInput` invokes `/plan` (and not
-  `/plan-task`), injects `plan-task/SKILL.md` once per conversation via
-  `injectSteps`.
+- On `invocationNum == 0`, when `lastUserInput` invokes `/plan` or carries
+  T3 Code's `## T3 Code interaction mode: Plan` header (and not `/plan-task`),
+  injects `plan-task/SKILL.md` once per conversation via `injectSteps`.
+
+Claude Code and Codex use `UserPromptSubmit` + `SessionStart` hooks:
+- `UserPromptSubmit`: when `permission_mode`/`collaboration_mode` is `plan` or
+  the prompt invokes `/plan` or carries T3 Code's Plan mode header (and not
+  `/plan-task` or `$plan-task`), injects `plan-task/SKILL.md` once per
+  `session_id` via `hookSpecificOutput.additionalContext`.
+- `SessionStart`: clears the per-session marker on `compact` or `clear` so the
+  skill is re-injected if planning continues afterward.
 """
 
 from __future__ import annotations
@@ -37,8 +45,9 @@ DENY_REASON = (
 USER_REF_RE = re.compile(
     r"(?:@s(?:kill)?:plan-task\b|<polytoken-ref\b[^>]*\btype=[\"']skill[\"'][^>]*\bname=[\"']plan-task[\"'])"
 )
-AGY_PLAN_CMD_RE = re.compile(r"(?:^|\s)/plan(?=\s|$|[.,!?:;])")
-AGY_PLAN_TASK_CMD_RE = re.compile(r"(?:^|\s)/plan-task(?=\s|$|[.,!?:;])")
+PLAN_CMD_RE = re.compile(r"(?:^|\s)/plan(?=\s|$|[.,!?:;])")
+PLAN_TASK_CMD_RE = re.compile(r"(?:^|\s)[/$]plan-task(?=\s|$|[.,!?:;])")
+T3_PLAN_MODE_RE = re.compile(r"(?:^|\n)## T3 Code interaction mode: Plan\b")
 
 
 def read_payload() -> dict[str, object]:
@@ -124,6 +133,35 @@ def plan_task_skill_path() -> Path | None:
     return None
 
 
+def session_marker_path(prefix: str, session_id: object) -> Path | None:
+    if not isinstance(session_id, str) or not session_id.strip():
+        return None
+    safe_id = re.sub(r"[^A-Za-z0-9_.-]", "_", session_id.strip())
+    return Path(tempfile.gettempdir()) / f"{prefix}-{safe_id}"
+
+
+def load_plan_task_skill() -> tuple[Path, str] | None:
+    skill_path = plan_task_skill_path()
+    if skill_path is None:
+        return None
+    try:
+        content = skill_path.read_text().strip()
+    except OSError:
+        return None
+    if not content:
+        return None
+    return skill_path, content
+
+
+def is_claude_codex_plan_mode(payload: dict[str, object], prompt: str) -> bool:
+    if payload.get("permission_mode") == "plan":
+        return True
+    collab = payload.get("collaboration_mode")
+    if collab == "plan" or (isinstance(collab, dict) and collab.get("mode") == "plan"):
+        return True
+    return bool(PLAN_CMD_RE.search(prompt) or T3_PLAN_MODE_RE.search(prompt))
+
+
 def handle_antigravity(payload: dict[str, object]) -> int:
     if payload.get("hookEventName") != "PreInvocation":
         return emit({})
@@ -133,22 +171,21 @@ def handle_antigravity(payload: dict[str, object]) -> int:
     last_input = payload.get("lastUserInput")
     if not isinstance(last_input, str):
         return emit({})
-    if not AGY_PLAN_CMD_RE.search(last_input) or AGY_PLAN_TASK_CMD_RE.search(last_input):
+    if PLAN_TASK_CMD_RE.search(last_input):
+        return emit({})
+    in_slash_plan = bool(PLAN_CMD_RE.search(last_input))
+    in_t3_plan = bool(T3_PLAN_MODE_RE.search(last_input))
+    if not (in_slash_plan or in_t3_plan):
         return emit({})
 
     marker = agy_marker_path(payload)
     if is_loaded(marker):
         return emit({})
 
-    skill_path = plan_task_skill_path()
-    if skill_path is None:
+    loaded = load_plan_task_skill()
+    if loaded is None:
         return emit({})
-    try:
-        content = skill_path.read_text().strip()
-    except OSError:
-        return emit({})
-    if not content:
-        return emit({})
+    skill_path, content = loaded
 
     if marker is not None:
         try:
@@ -157,9 +194,14 @@ def handle_antigravity(payload: dict[str, object]) -> int:
             pass
         mark_loaded(marker)
 
+    reason = (
+        "auto-loaded because `/plan` was invoked"
+        if in_slash_plan
+        else "auto-loaded because T3 Code Plan mode is active"
+    )
     message = (
-        f"Loaded `{SKILL_NAME}` skill from `{skill_path}` "
-        "(auto-loaded because `/plan` was invoked). Follow it alongside `/plan`.\n\n"
+        f"Loaded `{SKILL_NAME}` skill from `{skill_path}` ({reason}). "
+        "Follow it alongside Plan mode.\n\n"
         f"{content}"
     )
     return emit(
@@ -175,12 +217,58 @@ def handle_antigravity(payload: dict[str, object]) -> int:
     )
 
 
+def handle_claude_or_codex(payload: dict[str, object]) -> int:
+    event_name = payload.get("hook_event_name")
+    marker = session_marker_path("agent-plan-task-injected", payload.get("session_id"))
+
+    if event_name == "SessionStart":
+        if payload.get("source") in ("compact", "clear"):
+            clear_loaded(marker)
+        return emit({})
+
+    if event_name != "UserPromptSubmit":
+        return emit({})
+
+    prompt = prompt_text_from_payload(payload)
+    if PLAN_TASK_CMD_RE.search(prompt):
+        mark_loaded(marker)
+        return emit({})
+
+    if not is_claude_codex_plan_mode(payload, prompt):
+        return emit({})
+
+    if is_loaded(marker):
+        return emit({})
+
+    loaded = load_plan_task_skill()
+    if loaded is None:
+        return emit({})
+    skill_path, content = loaded
+
+    mark_loaded(marker)
+    message = (
+        f"Loaded `{SKILL_NAME}` skill from `{skill_path}` "
+        "(auto-loaded because Plan mode is active). Follow it.\n\n"
+        f"{content}"
+    )
+    return emit(
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "UserPromptSubmit",
+                "additionalContext": message,
+            }
+        }
+    )
+
+
 def main() -> int:
     event = os.environ.get("POLYTOKEN_HOOK_EVENT", "")
     if not event:
         payload = read_payload()
         if payload.get("hookEventName"):
             return handle_antigravity(payload)
+        if payload.get("hook_event_name"):
+            return handle_claude_or_codex(payload)
         return 0
 
     facet = os.environ.get("POLYTOKEN_FACET_NAME", "")

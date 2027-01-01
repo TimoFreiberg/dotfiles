@@ -2,6 +2,34 @@
 let
   loadLocalContextCmd = "${pkgs.python3}/bin/python3 \"${config.dotfiles.repoDir}/agents/hooks/load-local-agent-context.py\"";
   ensurePlanTaskCmd = "${pkgs.python3}/bin/python3 \"${config.dotfiles.repoDir}/agents/hooks/ensure-plan-task-skill.py\"";
+  claudeCodexHooks = {
+    SessionStart = [
+      {
+        matcher = "";
+        hooks = [
+          {
+            type = "command";
+            command = loadLocalContextCmd;
+          }
+          {
+            type = "command";
+            command = ensurePlanTaskCmd;
+          }
+        ];
+      }
+    ];
+    UserPromptSubmit = [
+      {
+        matcher = "";
+        hooks = [
+          {
+            type = "command";
+            command = ensurePlanTaskCmd;
+          }
+        ];
+      }
+    ];
+  };
 in
 {
   xdg.configFile = {
@@ -94,6 +122,9 @@ in
         ];
       };
     };
+    ".codex/hooks.json".text = builtins.toJSON {
+      hooks = claudeCodexHooks;
+    };
     ".gemini/config/AGENTS.md".source = ../../config/polytoken/AGENTS.md;
     ".claude/CLAUDE.md".source = ../../config/polytoken/AGENTS.md;
     ".codex/AGENTS.md".source = ../../config/polytoken/AGENTS.md;
@@ -104,6 +135,53 @@ in
       exec ${pkgs.python3}/bin/python3 "${config.dotfiles.repoDir}/bin/delegate" "$@"
     '';
   };
+  # Merge managed hooks into ~/.claude/settings.json as a regular file so Claude
+  # Code can still persist machine-local settings (theme, plugins, etc.) alongside them.
+  home.activation.mergeClaudeSettingsHooks = let
+    managedHooks = pkgs.writeText "claude-hooks.json" (builtins.toJSON claudeCodexHooks);
+    mergeScript = pkgs.writeText "merge-claude-settings-hooks.py" ''
+      import json, os, sys, tempfile
+
+      settings_path, hooks_path = sys.argv[1:3]
+      with open(hooks_path, "r", encoding="utf-8") as f:
+          managed_hooks = json.load(f)
+
+      settings = {}
+      if os.path.exists(settings_path):
+          with open(settings_path, "r", encoding="utf-8") as f:
+              loaded = json.load(f)
+              if isinstance(loaded, dict):
+                  settings = loaded
+
+      hooks = settings.get("hooks")
+      if not isinstance(hooks, dict):
+          hooks = {}
+      hooks = dict(hooks)
+      for event, entries in managed_hooks.items():
+          hooks[event] = entries
+      settings["hooks"] = hooks
+
+      rendered = json.dumps(settings, indent=2) + "\n"
+      if os.path.exists(settings_path) and not os.path.islink(settings_path):
+          with open(settings_path, "r", encoding="utf-8") as f:
+              if f.read() == rendered:
+                  sys.exit(0)
+
+      os.makedirs(os.path.dirname(settings_path), mode=0o700, exist_ok=True)
+      fd, tmp = tempfile.mkstemp(dir=os.path.dirname(settings_path), prefix=".tmp-")
+      try:
+          with os.fdopen(fd, "w", encoding="utf-8") as f:
+              f.write(rendered)
+          os.chmod(tmp, 0o600)
+          os.replace(tmp, settings_path)
+      except Exception:
+          if os.path.exists(tmp):
+              os.unlink(tmp)
+          raise
+    '';
+  in lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    run ${pkgs.python3}/bin/python3 ${mergeScript} "${config.home.homeDirectory}/.claude/settings.json" ${managedHooks}
+  '';
   # Seed once. Model availability and group order belong to this machine.
   home.activation.seedDelegate = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     target="${config.xdg.configHome}/delegate/config.json"
