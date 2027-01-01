@@ -1,24 +1,30 @@
 #!/usr/bin/env python3
-"""Ensure the plan-task skill is loaded when planning across agent harnesses.
+"""Ensure a planning skill (plan-task or plan-brief) is loaded when planning.
 
 Polytoken uses a lightweight per-session marker file in the system temp
 directory instead of parsing session logs:
-- pre_model_turn: in `plan` facet, reminds the model to load `plan-task` until marked.
-- pre_tool_use (skill): synchronously marks `plan-task` loaded when invoked.
-- pre_tool_use (write_plan): blocks `write_plan` in `plan` facet if not yet loaded.
-- pre_user_prompt: marks `plan-task` loaded if the user explicitly referenced it.
+- pre_model_turn: in `plan` facet, reminds the model to load `plan-task` (or
+  `plan-brief`) until marked.
+- pre_tool_use (skill): synchronously marks loaded when `plan-task` or
+  `plan-brief` is invoked.
+- pre_tool_use (write_plan): blocks `write_plan` in `plan` facet if neither
+  skill is loaded yet.
+- pre_user_prompt: marks loaded if the user explicitly referenced `plan-task`
+  or `plan-brief`.
 - post_clear / post_compaction: clears the marker so the skill is reloaded.
 
 Antigravity uses a `PreInvocation` hook:
 - On `invocationNum == 0`, when `lastUserInput` invokes `/plan` or carries
-  T3 Code's `## T3 Code interaction mode: Plan` header (and not `/plan-task`),
-  injects `plan-task/SKILL.md` once per conversation via `injectSteps`.
+  T3 Code's `## T3 Code interaction mode: Plan` header (and does not already
+  reference `plan-task` or `plan-brief`), injects `plan-task/SKILL.md` once
+  per conversation via `injectSteps`.
 
 Claude Code and Codex use `UserPromptSubmit` + `SessionStart` hooks:
 - `UserPromptSubmit`: when `permission_mode`/`collaboration_mode` is `plan` or
-  the prompt invokes `/plan` or carries T3 Code's Plan mode header (and not
-  `/plan-task` or `$plan-task`), injects `plan-task/SKILL.md` once per
-  `session_id` via `hookSpecificOutput.additionalContext`.
+  the prompt invokes `/plan` or carries T3 Code's Plan mode header (and does
+  not already reference `plan-task` or `plan-brief`), injects
+  `plan-task/SKILL.md` once per `session_id` via
+  `hookSpecificOutput.additionalContext`.
 - `SessionStart`: clears the per-session marker on `compact` or `clear` so the
   skill is re-injected if planning continues afterward.
 """
@@ -33,21 +39,29 @@ import sys
 import tempfile
 
 SKILL_NAME = "plan-task"
+ALT_SKILL_NAME = "plan-brief"
+PLAN_SKILLS = (SKILL_NAME, ALT_SKILL_NAME)
 REMINDER = (
-    f"You are in the `plan` facet and have not loaded the `{SKILL_NAME}` skill yet. "
-    f"Call `skill(name=\"{SKILL_NAME}\")` immediately before exploring, brainstorming, "
-    "answering, or calling any other tool."
+    f"You are in the `plan` facet and have not loaded `{SKILL_NAME}` or `{ALT_SKILL_NAME}` yet. "
+    f"Call `skill(name=\"{SKILL_NAME}\")` (or `skill(name=\"{ALT_SKILL_NAME}\")` for a lean "
+    "decision brief) immediately before exploring, brainstorming, answering, or calling any other tool."
 )
 DENY_REASON = (
-    f"Load the `{SKILL_NAME}` skill (`skill(name=\"{SKILL_NAME}\")`) before calling "
-    "`write_plan`, and follow its instructions (including running `grill-me` before drafting)."
+    f"Load `{SKILL_NAME}` (`skill(name=\"{SKILL_NAME}\")`) or `{ALT_SKILL_NAME}` "
+    f"(`skill(name=\"{ALT_SKILL_NAME}\")`) before calling `write_plan`, and follow its instructions "
+    "(including running `grill-me` before drafting)."
 )
 USER_REF_RE = re.compile(
-    r"(?:@s(?:kill)?:plan-task\b|<polytoken-ref\b[^>]*\btype=[\"']skill[\"'][^>]*\bname=[\"']plan-task[\"'])"
+    r"(?:@s(?:kill)?:plan-(?:task|brief)\b"
+    r"|<polytoken-ref\b[^>]*\btype=[\"']skill[\"'][^>]*\bname=[\"']plan-(?:task|brief)[\"']"
+    r"|\bplan-(?:task|brief)\b)"
 )
 PLAN_CMD_RE = re.compile(r"(?:^|\s)/plan(?=\s|$|[.,!?:;])")
-PLAN_TASK_CMD_RE = re.compile(r"(?:^|\s)[/$]plan-task(?=\s|$|[.,!?:;])")
+PLAN_SKILL_REF_RE = re.compile(r"(?:(?:^|\s)[/$@]|(?:\b))plan-(?:task|brief)\b")
 T3_PLAN_MODE_RE = re.compile(r"(?:^|\n)## T3 Code interaction mode: Plan\b")
+T3_INSTRUCTIONS_BLOCK_RE = re.compile(
+    r"<t3_code_instructions>.*?</t3_code_instructions>", re.DOTALL
+)
 
 
 def read_payload() -> dict[str, object]:
@@ -162,6 +176,11 @@ def is_claude_codex_plan_mode(payload: dict[str, object], prompt: str) -> bool:
     return bool(PLAN_CMD_RE.search(prompt) or T3_PLAN_MODE_RE.search(prompt))
 
 
+def references_plan_skill(text: str) -> bool:
+    stripped = T3_INSTRUCTIONS_BLOCK_RE.sub("", text)
+    return bool(PLAN_SKILL_REF_RE.search(stripped))
+
+
 def handle_antigravity(payload: dict[str, object]) -> int:
     if payload.get("hookEventName") != "PreInvocation":
         return emit({})
@@ -171,14 +190,20 @@ def handle_antigravity(payload: dict[str, object]) -> int:
     last_input = payload.get("lastUserInput")
     if not isinstance(last_input, str):
         return emit({})
-    if PLAN_TASK_CMD_RE.search(last_input):
+    marker = agy_marker_path(payload)
+    if references_plan_skill(last_input):
+        if marker is not None:
+            try:
+                marker.parent.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
+            mark_loaded(marker)
         return emit({})
     in_slash_plan = bool(PLAN_CMD_RE.search(last_input))
     in_t3_plan = bool(T3_PLAN_MODE_RE.search(last_input))
     if not (in_slash_plan or in_t3_plan):
         return emit({})
 
-    marker = agy_marker_path(payload)
     if is_loaded(marker):
         return emit({})
 
@@ -230,7 +255,7 @@ def handle_claude_or_codex(payload: dict[str, object]) -> int:
         return emit({})
 
     prompt = prompt_text_from_payload(payload)
-    if PLAN_TASK_CMD_RE.search(prompt):
+    if references_plan_skill(prompt):
         mark_loaded(marker)
         return emit({})
 
@@ -283,7 +308,7 @@ def main() -> int:
         payload = read_payload()
         tool_name = payload.get("tool_name") or os.environ.get("POLYTOKEN_HOOK_MATCHER_SUBJECT", "")
         if tool_name == "skill":
-            if skill_name_from_payload(payload) == SKILL_NAME:
+            if skill_name_from_payload(payload) in PLAN_SKILLS:
                 mark_loaded(marker)
             return emit({"outcome": "allow"})
         if tool_name == "write_plan":
