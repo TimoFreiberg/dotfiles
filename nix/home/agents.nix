@@ -2,7 +2,9 @@
 let
   loadLocalContextCmd = "${pkgs.python3}/bin/python3 \"${config.dotfiles.repoDir}/agents/hooks/load-local-agent-context.py\"";
   ensurePlanTaskCmd = "${pkgs.python3}/bin/python3 \"${config.dotfiles.repoDir}/agents/hooks/ensure-plan-task-skill.py\"";
-  claudeCodexHooks = {
+  codexLocalContextWrapper = "${config.home.homeDirectory}/.local/bin/agent-hook-local-context";
+  codexPlanBriefWrapper = "${config.home.homeDirectory}/.local/bin/agent-hook-plan-brief";
+  claudeHooks = {
     SessionStart = [
       {
         matcher = "";
@@ -25,6 +27,36 @@ let
           {
             type = "command";
             command = ensurePlanTaskCmd;
+          }
+        ];
+      }
+    ];
+  };
+  # Codex trusts hooks by command hash in ~/.codex/config.toml, so point at
+  # stable ~/.local/bin wrappers rather than Nix-store python3 paths.
+  codexHooks = {
+    SessionStart = [
+      {
+        matcher = "";
+        hooks = [
+          {
+            type = "command";
+            command = "\"${codexLocalContextWrapper}\" --require-codex-trust";
+          }
+          {
+            type = "command";
+            command = "\"${codexPlanBriefWrapper}\"";
+          }
+        ];
+      }
+    ];
+    UserPromptSubmit = [
+      {
+        matcher = "";
+        hooks = [
+          {
+            type = "command";
+            command = "\"${codexPlanBriefWrapper}\"";
           }
         ];
       }
@@ -123,8 +155,14 @@ in
       };
     };
     ".codex/hooks.json".text = builtins.toJSON {
-      hooks = claudeCodexHooks;
+      hooks = codexHooks;
     };
+    ".local/bin/agent-hook-local-context".source = pkgs.writeShellScript "agent-hook-local-context" ''
+      exec ${pkgs.python3}/bin/python3 "${config.dotfiles.repoDir}/agents/hooks/load-local-agent-context.py" "$@"
+    '';
+    ".local/bin/agent-hook-plan-brief".source = pkgs.writeShellScript "agent-hook-plan-brief" ''
+      exec ${pkgs.python3}/bin/python3 "${config.dotfiles.repoDir}/agents/hooks/ensure-plan-task-skill.py" "$@"
+    '';
     ".gemini/config/AGENTS.md".source = ../../config/polytoken/AGENTS.md;
     ".claude/CLAUDE.md".source = ../../config/polytoken/AGENTS.md;
     ".codex/AGENTS.md".source = ../../config/polytoken/AGENTS.md;
@@ -136,11 +174,42 @@ in
     '';
   };
   # Merge managed hooks into ~/.claude/settings.json as a regular file so Claude
-  # Code can still persist machine-local settings (theme, plugins, etc.) alongside them.
+  # Code can still persist machine-local settings (theme, plugins, etc.) and
+  # unrelated local hooks alongside them.
   home.activation.mergeClaudeSettingsHooks = let
-    managedHooks = pkgs.writeText "claude-hooks.json" (builtins.toJSON claudeCodexHooks);
+    managedHooks = pkgs.writeText "claude-hooks.json" (builtins.toJSON claudeHooks);
     mergeScript = pkgs.writeText "merge-claude-settings-hooks.py" ''
       import json, os, sys, tempfile
+
+      MANAGED_MARKERS = (
+          "load-local-agent-context.py",
+          "ensure-plan-task-skill.py",
+          "agent-hook-local-context",
+          "agent-hook-plan-brief",
+      )
+
+      def is_managed_handler(handler):
+          if not isinstance(handler, dict):
+              return False
+          cmd = handler.get("command")
+          return isinstance(cmd, str) and any(m in cmd for m in MANAGED_MARKERS)
+
+      def strip_managed(entries):
+          kept = []
+          for entry in entries:
+              if not isinstance(entry, dict):
+                  kept.append(entry)
+                  continue
+              handlers = entry.get("hooks")
+              if not isinstance(handlers, list):
+                  kept.append(entry)
+                  continue
+              remaining = [h for h in handlers if not is_managed_handler(h)]
+              if remaining:
+                  updated = dict(entry)
+                  updated["hooks"] = remaining
+                  kept.append(updated)
+          return kept
 
       settings_path, hooks_path = sys.argv[1:3]
       with open(hooks_path, "r", encoding="utf-8") as f:
@@ -158,7 +227,9 @@ in
           hooks = {}
       hooks = dict(hooks)
       for event, entries in managed_hooks.items():
-          hooks[event] = entries
+          existing = hooks.get(event)
+          preserved = strip_managed(existing) if isinstance(existing, list) else []
+          hooks[event] = preserved + entries
       settings["hooks"] = hooks
 
       rendered = json.dumps(settings, indent=2) + "\n"

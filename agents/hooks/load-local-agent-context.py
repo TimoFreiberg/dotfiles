@@ -6,7 +6,14 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
+import subprocess
 import sys
+
+try:
+    import tomllib  # type: ignore[import-not-found]
+except ModuleNotFoundError:
+    tomllib = None
 
 LOCAL_FILES = ("AGENTS.local.md", "CLAUDE.local.md")
 
@@ -39,12 +46,96 @@ def repo_root(start: Path) -> Path | None:
     return None
 
 
+def is_vcs_tracked(root: Path, filename: str) -> bool:
+    """Return True if `filename` is tracked by git or jj in `root`.
+
+    A genuine `AGENTS.local.md` / `CLAUDE.local.md` is always uncommitted and
+    untracked. Rejecting tracked files prevents a cloned third-party repo from
+    injecting attacker-controlled instructions via a committed file.
+    """
+    if (root / ".git").exists():
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(root), "ls-files", "--error-unmatch", "--", filename],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=3,
+            )
+            if proc.returncode == 0:
+                return True
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if (root / ".jj").is_dir():
+        try:
+            proc = subprocess.run(
+                ["jj", "--no-pager", "-R", str(root), "file", "list", filename],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                return True
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return False
+
+
+def _trusted_projects_from_toml(text: str) -> set[str]:
+    if tomllib is not None:
+        try:
+            data = tomllib.loads(text)
+        except Exception:
+            return set()
+        projects = data.get("projects")
+        if not isinstance(projects, dict):
+            return set()
+        return {
+            path
+            for path, entry in projects.items()
+            if isinstance(path, str)
+            and isinstance(entry, dict)
+            and entry.get("trust_level") == "trusted"
+        }
+
+    # Python <3.11 fallback for simple `[projects."<path>"]` sections.
+    trusted: set[str] = set()
+    current: str | None = None
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("["):
+            match = re.match(r'^\[projects\."((?:[^"\\]|\\.)*)"\]$', line)
+            current = match.group(1).replace('\\"', '"').replace("\\\\", "\\") if match else None
+            continue
+        if current is not None and re.match(r'^trust_level\s*=\s*"trusted"\s*(?:#.*)?$', line):
+            trusted.add(current)
+    return trusted
+
+
+def is_codex_trusted(root: Path, codex_home: Path | None = None) -> bool:
+    """Return True if `root` (or an ancestor) is marked trusted in Codex config.toml."""
+    home = codex_home or Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
+    config_path = home / "config.toml"
+    try:
+        text = config_path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    trusted = _trusted_projects_from_toml(text)
+    if not trusted:
+        return False
+    resolved_root = root.resolve()
+    return any(str(candidate) in trusted for candidate in (resolved_root, *resolved_root.parents))
+
+
 def load_context(root: Path, include_root: bool = False) -> tuple[str, str] | None:
     """Load the canonical local file, falling back to the Claude-compatible name."""
     for name in LOCAL_FILES:
         path = root / name
         try:
-            if not path.is_file():
+            if path.is_symlink() or not path.is_file():
+                continue
+            if is_vcs_tracked(root, name):
                 continue
             content = path.read_text().strip()
         except OSError:
@@ -140,9 +231,13 @@ def emit(context: str | None, payload: dict[str, object] | None = None) -> None:
     print(json.dumps(result))
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    require_codex_trust = "--require-codex-trust" in args
     payload = hook_input()
     roots = candidate_roots(payload)
+    if require_codex_trust:
+        roots = [root for root in roots if is_codex_trusted(root)]
     include_root = len(roots) > 1
     sections: list[str] = []
     for root in roots:

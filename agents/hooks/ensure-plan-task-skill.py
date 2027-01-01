@@ -1,31 +1,27 @@
 #!/usr/bin/env python3
-"""Ensure a planning skill (plan-brief or plan-task) is loaded when planning.
+"""Ensure the plan-brief skill is loaded when planning across agent harnesses.
 
 Polytoken uses a lightweight per-session marker file in the system temp
 directory instead of parsing session logs:
-- pre_model_turn: in `plan` facet, reminds the model to load `plan-brief` (or
-  `plan-task`) until marked.
-- pre_tool_use (skill): synchronously marks loaded when `plan-brief` or
-  `plan-task` is invoked.
-- pre_tool_use (write_plan): blocks `write_plan` in `plan` facet if neither
-  skill is loaded yet.
-- pre_user_prompt: marks loaded if the user explicitly attached `plan-brief`
-  or `plan-task`.
+- pre_model_turn: in `plan` facet, reminds the model to load `plan-brief` until marked.
+- pre_tool_use (skill): synchronously marks loaded when `plan-brief` is invoked.
+- pre_tool_use (write_plan): blocks `write_plan` in `plan` facet if `plan-brief`
+  is not loaded yet.
+- pre_user_prompt: marks loaded if the user explicitly attached `plan-brief`.
 - post_clear / post_compaction: clears the marker so the skill is reloaded.
 
 Antigravity uses a `PreInvocation` hook:
 - On `invocationNum == 0`, when `lastUserInput` invokes `/plan` or carries
   T3 Code's `## T3 Code interaction mode: Plan` header (and does not already
-  attach `plan-brief` or `plan-task`), injects `plan-brief/SKILL.md` (or
-  `plan-task/SKILL.md` if explicitly named in plain text) once per
-  conversation via `injectSteps`.
+  invoke `/plan-brief`), injects `plan-brief/SKILL.md` once per conversation
+  via `injectSteps`.
 
 Claude Code and Codex use `UserPromptSubmit` + `SessionStart` hooks:
 - `UserPromptSubmit`: when `permission_mode`/`collaboration_mode` is `plan` or
   the prompt invokes `/plan` or carries T3 Code's Plan mode header (and does
-  not already attach `plan-brief` or `plan-task`), injects
-  `plan-brief/SKILL.md` (or `plan-task/SKILL.md` if explicitly named in plain
-  text) once per `session_id` via `hookSpecificOutput.additionalContext`.
+  not already invoke `/plan-brief` or `$plan-brief`), injects
+  `plan-brief/SKILL.md` once per `session_id` via
+  `hookSpecificOutput.additionalContext`.
 - `SessionStart`: clears the per-session marker on `compact` or `clear` so the
   skill is re-injected if planning continues afterward.
 """
@@ -40,31 +36,34 @@ import sys
 import tempfile
 
 SKILL_NAME = "plan-brief"
-ALT_SKILL_NAME = "plan-task"
-PLAN_SKILLS = (SKILL_NAME, ALT_SKILL_NAME)
 REMINDER = (
-    f"You are in the `plan` facet and have not loaded `{SKILL_NAME}` or `{ALT_SKILL_NAME}` yet. "
-    f"Call `skill(name=\"{SKILL_NAME}\")` (or `skill(name=\"{ALT_SKILL_NAME}\")` for a full "
-    "reviewed plan) immediately before exploring, brainstorming, answering, or calling any other tool."
+    f"You are in the `plan` facet and have not loaded `{SKILL_NAME}` yet. "
+    f"Call `skill(name=\"{SKILL_NAME}\")` immediately before exploring, brainstorming, "
+    "answering, or calling any other tool."
 )
 DENY_REASON = (
-    f"Load `{SKILL_NAME}` (`skill(name=\"{SKILL_NAME}\")`) or `{ALT_SKILL_NAME}` "
-    f"(`skill(name=\"{ALT_SKILL_NAME}\")`) before calling `write_plan`, and follow its instructions "
-    "(including running `grill-me` before drafting)."
+    f"Load `{SKILL_NAME}` (`skill(name=\"{SKILL_NAME}\")`) before calling `write_plan`, "
+    "and follow its instructions (including running `grill-me` before drafting)."
 )
 USER_REF_RE = re.compile(
-    r"(?:@s(?:kill)?:plan-(?:task|brief)\b"
-    r"|<polytoken-ref\b[^>]*\btype=[\"']skill[\"'][^>]*\bname=[\"']plan-(?:task|brief)[\"'])"
+    r"(?:@s(?:kill)?:plan-brief\b"
+    r"|<polytoken-ref\b[^>]*\btype=[\"']skill[\"'][^>]*\bname=[\"']plan-brief[\"'])"
 )
-PLAN_CMD_RE = re.compile(r"(?:^|\s)/plan(?=\s|$|[.,!?:;])")
-EXPLICIT_PLAN_SKILL_CMD_RE = re.compile(
-    r"(?:^|\s)(?:[/$]|@s(?:kill)?:)plan-(?:task|brief)(?=\s|$|[.,!?:;])"
+# Match `/plan` only as a command token (not paths like `/plan.md` or `/planner`).
+PLAN_CMD_RE = re.compile(r"(?:^|\s)/plan(?=\s|$|[,!?:;])")
+# Match explicit harness skill invocations at command position (start of prompt
+# or whitespace-prefixed `@skill:`/`$` token).
+EXPLICIT_PLAN_SKILL_AT_START_RE = re.compile(
+    r"^\s*(?:[/$]|@s(?:kill)?:)plan-brief(?=\s|$|[,!?:;])"
 )
-PLAIN_PLAN_SKILL_RE = re.compile(r"(?<![\w.-])(plan-(?:task|brief))(?![\w.-])")
+EXPLICIT_PLAN_SKILL_INLINE_RE = re.compile(
+    r"(?:^|\s)(?:[/$]|@s(?:kill)?:)plan-brief(?=\s|$|[,!?:;])"
+)
 T3_PLAN_MODE_RE = re.compile(r"(?:^|\n)## T3 Code interaction mode: Plan\b")
 T3_INSTRUCTIONS_BLOCK_RE = re.compile(
     r"<t3_code_instructions>.*?</t3_code_instructions>", re.DOTALL
 )
+USER_REQUEST_WRAPPER_RE = re.compile(r"^\s*<user_request>\s*", re.IGNORECASE)
 
 
 def read_payload() -> dict[str, object]:
@@ -171,16 +170,15 @@ def load_skill(skill_name: str) -> tuple[Path, str] | None:
 
 
 def strip_t3_instructions(text: str) -> str:
-    return T3_INSTRUCTIONS_BLOCK_RE.sub("", text)
+    stripped = T3_INSTRUCTIONS_BLOCK_RE.sub("", text)
+    return USER_REQUEST_WRAPPER_RE.sub("", stripped)
 
 
-def has_explicit_plan_skill_cmd(text: str) -> bool:
-    return bool(EXPLICIT_PLAN_SKILL_CMD_RE.search(strip_t3_instructions(text)))
-
-
-def requested_plain_plan_skill(text: str) -> str | None:
-    match = PLAIN_PLAN_SKILL_RE.search(strip_t3_instructions(text))
-    return match.group(1) if match else None
+def has_explicit_plan_skill_cmd(text: str, *, in_plan_mode: bool) -> bool:
+    user_text = strip_t3_instructions(text)
+    if EXPLICIT_PLAN_SKILL_AT_START_RE.search(user_text):
+        return True
+    return in_plan_mode and bool(EXPLICIT_PLAN_SKILL_INLINE_RE.search(user_text))
 
 
 def is_claude_codex_plan_mode(payload: dict[str, object], prompt: str) -> bool:
@@ -189,7 +187,7 @@ def is_claude_codex_plan_mode(payload: dict[str, object], prompt: str) -> bool:
     collab = payload.get("collaboration_mode")
     if collab == "plan" or (isinstance(collab, dict) and collab.get("mode") == "plan"):
         return True
-    return bool(PLAN_CMD_RE.search(prompt) or T3_PLAN_MODE_RE.search(prompt))
+    return bool(PLAN_CMD_RE.search(strip_t3_instructions(prompt)) or T3_PLAN_MODE_RE.search(prompt))
 
 
 def handle_antigravity(payload: dict[str, object]) -> int:
@@ -201,8 +199,13 @@ def handle_antigravity(payload: dict[str, object]) -> int:
     last_input = payload.get("lastUserInput")
     if not isinstance(last_input, str):
         return emit({})
+
+    in_slash_plan = bool(PLAN_CMD_RE.search(strip_t3_instructions(last_input)))
+    in_t3_plan = bool(T3_PLAN_MODE_RE.search(last_input))
+    in_plan_mode = in_slash_plan or in_t3_plan
+
     marker = agy_marker_path(payload)
-    if has_explicit_plan_skill_cmd(last_input):
+    if has_explicit_plan_skill_cmd(last_input, in_plan_mode=in_plan_mode):
         if marker is not None:
             try:
                 marker.parent.mkdir(parents=True, exist_ok=True)
@@ -210,16 +213,11 @@ def handle_antigravity(payload: dict[str, object]) -> int:
                 pass
             mark_loaded(marker)
         return emit({})
-    in_slash_plan = bool(PLAN_CMD_RE.search(last_input))
-    in_t3_plan = bool(T3_PLAN_MODE_RE.search(last_input))
-    if not (in_slash_plan or in_t3_plan):
+
+    if not in_plan_mode or is_loaded(marker):
         return emit({})
 
-    if is_loaded(marker):
-        return emit({})
-
-    target_skill = requested_plain_plan_skill(last_input) or SKILL_NAME
-    loaded = load_skill(target_skill)
+    loaded = load_skill(SKILL_NAME)
     if loaded is None:
         return emit({})
     skill_path, content = loaded
@@ -237,7 +235,7 @@ def handle_antigravity(payload: dict[str, object]) -> int:
         else "auto-loaded because T3 Code Plan mode is active"
     )
     message = (
-        f"Loaded `{target_skill}` skill from `{skill_path}` ({reason}). "
+        f"Loaded `{SKILL_NAME}` skill from `{skill_path}` ({reason}). "
         "Follow it alongside Plan mode.\n\n"
         f"{content}"
     )
@@ -267,25 +265,23 @@ def handle_claude_or_codex(payload: dict[str, object]) -> int:
         return emit({})
 
     prompt = prompt_text_from_payload(payload)
-    if has_explicit_plan_skill_cmd(prompt):
+    in_plan_mode = is_claude_codex_plan_mode(payload, prompt)
+
+    if has_explicit_plan_skill_cmd(prompt, in_plan_mode=in_plan_mode):
         mark_loaded(marker)
         return emit({})
 
-    if not is_claude_codex_plan_mode(payload, prompt):
+    if not in_plan_mode or is_loaded(marker):
         return emit({})
 
-    if is_loaded(marker):
-        return emit({})
-
-    target_skill = requested_plain_plan_skill(prompt) or SKILL_NAME
-    loaded = load_skill(target_skill)
+    loaded = load_skill(SKILL_NAME)
     if loaded is None:
         return emit({})
     skill_path, content = loaded
 
     mark_loaded(marker)
     message = (
-        f"Loaded `{target_skill}` skill from `{skill_path}` "
+        f"Loaded `{SKILL_NAME}` skill from `{skill_path}` "
         "(auto-loaded because Plan mode is active). Follow it.\n\n"
         f"{content}"
     )
@@ -321,7 +317,7 @@ def main() -> int:
         payload = read_payload()
         tool_name = payload.get("tool_name") or os.environ.get("POLYTOKEN_HOOK_MATCHER_SUBJECT", "")
         if tool_name == "skill":
-            if skill_name_from_payload(payload) in PLAN_SKILLS:
+            if skill_name_from_payload(payload) == SKILL_NAME:
                 mark_loaded(marker)
             return emit({"outcome": "allow"})
         if tool_name == "write_plan":
