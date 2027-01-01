@@ -6,8 +6,13 @@ description: "Use when writing an implementation plan for a task."
 Follow this order: interview first, draft the plan, run the plan review loop,
 and only then present the plan for operator approval. Resolve or explicitly
 defer every open question before approval so approval never covers undecided
-scope. After approval, load `orchestrator` for execution. Do not implement or
-review code in the planning session.
+scope. After approval, hand off to `orchestrator` for execution: in T3 Code,
+launch a fresh top-level thread via `t3_thread_launch` (with a concise `title`
+like `Impl: <task>`, `interactionMode: "default"`, no `workspaceStrategy` in
+`jj` repos, and `message` directing it to load `orchestrator` on `<plan_path>`
+at review level `<level>`) and cite its verbatim `link`; elsewhere, load
+`orchestrator` directly. Do not implement or review code in the planning
+session.
 
 Check for open decisions, hidden assumptions, or a cheaper change on another
 system with `grill-me` before drafting the plan. Skip the interview when the
